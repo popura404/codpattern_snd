@@ -113,11 +113,16 @@ public final class SndRoundHud {
         }
         String prompt = value(snapshot, "bombPrompt", "none");
         if (prompt.equals("pickup") || prompt.equals("plant") || prompt.equals("defuse")) {
-            Component text = Component.translatable("hud.codpattern_snd.prompt." + prompt, key);
-            int textWidth = Math.min(width - 20, font.width(text));
-            int y = Math.max(64, height - 80);
-            gui.fill((width - textWidth) / 2 - 5, y - 4, (width + textWidth) / 2 + 5, y + 12, 0xCC221A16);
-            gui.drawCenteredString(font, text, width / 2, y, SndTheme.LIGHT);
+            Component text = Component.translatable("hud.codpattern_snd.prompt." + prompt,
+                    key.copy().withStyle(style -> style.withColor(SndTheme.ACCENT & 0xFFFFFF)));
+            var lines = font.split(text, Math.max(1, width - 24));
+            int textWidth = lines.stream().mapToInt(font::width).max().orElse(0);
+            // The carrier sees planting eligibility beside the aiming area, where the progress bar appears.
+            int y = Math.max(64, prompt.equals("plant") ? height / 2 + 28 : height - 80);
+            gui.fill((width - textWidth) / 2 - 5, y - 4, (width + textWidth) / 2 + 5,
+                    y + lines.size() * font.lineHeight + 3, 0xCC221A16);
+            for (int i = 0; i < lines.size(); i++)
+                gui.drawCenteredString(font, lines.get(i), width / 2, y + i * font.lineHeight, SndTheme.LIGHT);
         }
     }
 

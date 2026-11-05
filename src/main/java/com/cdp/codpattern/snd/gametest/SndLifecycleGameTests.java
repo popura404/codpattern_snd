@@ -523,7 +523,7 @@ public final class SndLifecycleGameTests {
                     join(blue, "blue");
                     helper.assertTrue(blue.isSpectator() && integer("blueAlive") == 0, "Rejoining restored a consumed round life");
                 } else {
-                    helper.assertTrue(blue.getCamera() == late, "Dead player must follow a living teammate");
+                    helper.assertTrue(blue.getCamera() == blue, "Death must retain its fixed camera until the black-screen transition");
                     kill(late);
                 }
                 kill(blue); // duplicate death events cannot produce another result

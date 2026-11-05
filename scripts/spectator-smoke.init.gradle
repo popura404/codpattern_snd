@@ -1,0 +1,18 @@
+// Real client verification kept out of the production source set and release JAR.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        def smoke = p.sourceSets.create('sndSpectatorSmoke') {
+            java.setSrcDirs([p.file('src/spectatorSmoke/java')])
+            compileClasspath = p.sourceSets.main.runtimeClasspath
+            runtimeClasspath = output + compileClasspath
+        }
+        def run = p.minecraft.runs.getByName('client')
+        def dir = p.file(p.findProperty('spectatorSmokeDir') ?: 'build/spectator-ui-smoke')
+        run.workingDirectory dir
+        run.property 'snd.spectator.smoke', 'true'
+        run.property 'snd.smoke.result', new File(dir, 'result.json').absolutePath
+        run.args '--width', '1280', '--height', '720'
+        run.mods.maybeCreate('codpattern_snd').source(smoke)
+        p.tasks.matching { it.name == 'runClient' }.configureEach { dependsOn p.tasks.named(smoke.classesTaskName) }
+    }
+}

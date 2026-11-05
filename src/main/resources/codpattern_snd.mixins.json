@@ -4,7 +4,7 @@
   "package": "com.cdp.codpattern.snd.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "codpattern_snd.refmap.json",
-  "mixins": ["RefitRequestMixin", "SndShootMixin", "SndThrowableMixin", "SndBombMovementMixin", "SndBombEntityMovementMixin"],
-  "client": ["SndThrowableClientMixin", "SndBombClientMovementMixin"],
+  "mixins": ["RefitRequestMixin", "SndShootMixin", "SndThrowableMixin", "SndBombMovementMixin", "SndBombEntityMovementMixin", "SndSpectatorServerMixin"],
+  "client": ["SndThrowableClientMixin", "SndBombClientMovementMixin", "SndSpectatorMouseMixin", "SndSpectatorRenderMixin", "SndSpectatorGuiMixin", "SndSpectatorToastMixin"],
   "injectors": { "defaultRequire": 1 }
 }

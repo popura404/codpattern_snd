@@ -30,6 +30,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
 
     private final SndMap map;
     final SndBomb bomb;
+    final SndSpectators spectators;
     private final Map<UUID, Boolean> readyFlags = new HashMap<>();
     private final DefaultReadyStateService ready;
     private final Set<UUID> roundPlayers = new LinkedHashSet<>();
@@ -48,6 +49,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     SndRounds(SndMap map) {
         this.map = map;
         bomb = new SndBomb(map);
+        spectators = new SndSpectators(map, player -> members().stream()
+                .filter(other -> alive.contains(other.getUUID()) && team(other).equals(team(player))).toList());
         ready = new DefaultReadyStateService(readyFlags, id -> map.checkGameHasPlayer(id)
                 && !map.recoveryBlocked() && (waiting() || firstWarmup()));
     }
@@ -104,7 +107,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
 
     void onAdmitted(ServerPlayer p) {
         initializeReadyState(p);
-        if (!waiting()) spectate(p);
+        if (!waiting()) spectators.beginWaiting(p);
     }
     @Override public void initializeReadyState(ServerPlayer p) { ready.initialize(p.getUUID()); }
     @Override public boolean setPlayerReady(ServerPlayer p, boolean value) {
@@ -115,6 +118,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     void beforeLeave(ServerPlayer player) {
         bomb.removePlayer(player);
+        spectators.clear(player);
         if (AttachmentEditSessionManager.hasSession(player.getUUID()))
             AttachmentEditSessionManager.abortSession(player, "snd_leave");
         WarmupMovementLockService.unlock(player);
@@ -122,6 +126,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         alive.remove(player.getUUID());
     }
     void removeMember(UUID id) {
+        spectators.remove(id);
         ready.remove(id);
         alive.remove(id);
         roundPlayers.remove(id);
@@ -153,6 +158,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         }
     }
     private void startWarmup(List<ServerPlayer> members) {
+        spectators.clearAll();
         round++;
         winner = "";
         roundReason = "";
@@ -249,8 +255,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             if (members.isEmpty()) { map.termination().finishNormally(map); return; }
             if (phase == Phase.WARMUP && checkForfeit(members)) return;
             if (preparing()) members.forEach(this::holdWarmupPosition);
+            spectators.tick(members);
             if (playing()) {
-                members.stream().filter(p -> !alive.contains(p.getUUID())).forEach(this::updateCamera);
                 // Expiring the action clock outranks completing a plant on this same tick.
                 if (!bomb.planted() && now() >= deadline) {
                     winRound(defenders(), "timeout");
@@ -307,6 +313,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     void stop() {
         bomb.clear();
+        spectators.clearAll();
         for (ServerPlayer p : onlineRoster()) {
             closeRefit(p);
             WarmupMovementLockService.unlock(p);
@@ -336,37 +343,17 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             bomb.removePlayer(victim);
             alive.remove(victim.getUUID());
             closeRefit(victim);
-            spectate(victim);
+            spectators.beginDeath(victim, ctx.killer().filter(killer -> killer != victim)
+                    .map(killer -> killer.getGameProfile().getName()).orElse(""));
             refresh();
         }
         return DeathDecision.cancelAndRestoreHealth();
-    }
-    private void spectate(ServerPlayer p) {
-        p.setGameMode(GameType.SPECTATOR);
-        WarmupMovementLockService.unlock(p);
-        updateCamera(p);
-    }
-    private void updateCamera(ServerPlayer p) {
-        if (!p.isSpectator()) return;
-        ServerPlayer target = members().stream().filter(other -> alive.contains(other.getUUID()) && team(other).equals(team(p)))
-                .findFirst().orElse(null);
-        if (target != null) {
-            if (p.getCamera() != target) p.setCamera(target);
-        } else {
-            if (p.getCamera() != p) p.setCamera(p);
-            var home = team(p).equals(attackers()) ? map.deployment().attackSpawns() : map.deployment().defendSpawns();
-            if (!home.isEmpty()) {
-                var pos = home.get(0);
-                if (p.serverLevel() != map.getServerLevel() || p.distanceToSqr(pos.getX()+0.5, pos.getY(), pos.getZ()+0.5) > 1)
-                    map.teleportToPoint(p, pos);
-            }
-        }
     }
     @Override public void onPlayerRespawn(ServerPlayer p, PlayerRespawnContext ctx) {
         if (!waiting() && currentMatch()) {
             bomb.removePlayer(p);
             alive.remove(p.getUUID());
-            spectate(p);
+            spectators.beginWaiting(p);
         }
     }
     @Override public void onBackpackSelected(ServerPlayer p, int id) {

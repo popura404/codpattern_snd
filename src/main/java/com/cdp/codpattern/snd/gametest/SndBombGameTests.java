@@ -1,6 +1,10 @@
 package com.cdp.codpattern.snd.gametest;
 
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
+import com.cdp.codpattern.app.match.model.ModePlayerValue;
+import com.cdp.codpattern.app.match.model.MetricDisplay;
+import com.cdp.codpattern.adapter.forge.network.ModNetworkChannel;
+import com.cdp.codpattern.network.match.ModeRuntimeStatePacket;
 import com.cdp.codpattern.app.match.runtime.termination.ForceEndCoordinator;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.app.match.service.ModeRoomInteractionService;
@@ -23,6 +27,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -44,6 +49,7 @@ import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.network.NetworkDirection;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -80,10 +86,40 @@ public final class SndBombGameTests {
             f.move(f.red, f.pickup.offset(2, 0, 0));
             f.pickup(f.red);
             f.check(f.flag(f.red, "bombCarrying"), "Pickup incorrectly inherited the smaller defuse radius");
+        });
+        s.await(() -> f.now() % 10 == 3); // Deliberately avoid the core's ten-tick state broadcast.
+        s.once(() -> {
             f.move(f.red, f.a);
+            f.sentPackets.get(f.red.getUUID()).clear();
+        });
+        s.delay(1);
+        s.once(() -> {
+            f.check(f.lastRuntimePrompt(f.red).equals("plant"), "Entering a plant site waited for the periodic room snapshot");
+            f.move(f.red, f.pickup);
+            f.sentPackets.get(f.red.getUUID()).clear();
+        });
+        s.delay(1);
+        s.once(() -> {
+            f.check(f.lastRuntimePrompt(f.red).equals("none"), "Leaving a plant site left a stale plant prompt");
+            f.move(f.red, f.a);
+            f.move(f.red2, f.a);
+            f.move(f.blue, f.a);
+            f.check(f.text(f.red2, "bombPrompt").equals("none"), "A non-carrier received a plant prompt");
+            f.check(f.text(f.blue, "bombPrompt").equals("none"), "A defender received a plant prompt");
+            f.move(f.red2, f.home.offset(1, 0, 2));
+            f.move(f.blue, f.home.offset(11, 0, 2));
+            var floor = helper.getLevel().getBlockState(f.a.below());
+            try {
+                helper.getLevel().setBlockAndUpdate(f.a.below(), Blocks.AIR.defaultBlockState());
+                f.check(f.text(f.red, "bombPrompt").equals("none"), "Unsafe ground still offered planting");
+                f.begin(f.red);
+                f.check(f.text(f.red, "action").equals("NONE"), "Unsafe ground started planting without eligibility");
+                f.cancel(f.red);
+            } finally { helper.getLevel().setBlockAndUpdate(f.a.below(), floor); }
             f.check(f.text(f.red, "bombPrompt").equals("plant"), "Floor-selected site did not offer planting above its saved Y");
             f.begin(f.red);
             f.check(f.text(f.red, "action").equals("PLANT"), "Floor-selected site did not start planting");
+            f.check(f.text(f.red, "bombPrompt").equals("none"), "An active plant kept the idle prompt visible");
         });
         movementLockBoundaries(s, f, f.red, "PLANT");
         floatingLockSurvives(s, f, f.red, "PLANT");
@@ -779,6 +815,35 @@ public final class SndBombGameTests {
         void check(boolean value, String reason) { helper.assertTrue(value, reason); }
         ModeRuntimeStateSnapshot snapshot(ServerPlayer viewer) { return map.roomHandle().runtimeStatePort().orElseThrow().runtimeStateSnapshot(viewer); }
         String text(ServerPlayer viewer, String key) { var value = snapshot(viewer).playerValues().get(key); return value == null ? "" : value.value(); }
+        String lastRuntimePrompt(ServerPlayer viewer) {
+            var reference = (ClientboundCustomPayloadPacket) ModNetworkChannel.channel().toVanillaPacket(
+                    new ModeRuntimeStatePacket(snapshot(viewer)), NetworkDirection.PLAY_TO_CLIENT);
+            var encoded = reference.getData();
+            int discriminator;
+            try { discriminator = encoded.readVarInt(); }
+            finally { encoded.release(); }
+            String result = "missing";
+            for (var packet : sentPackets.get(viewer.getUUID())) {
+                if (!(packet instanceof ClientboundCustomPayloadPacket payload)
+                        || !payload.getIdentifier().equals(reference.getIdentifier())) continue;
+                var data = payload.getData();
+                try {
+                    if (data.readVarInt() != discriminator) continue;
+                    check(data.readUtf().equals(map.roomId().encode()), "Prompt packet belongs to another room");
+                    data.readUtf(); // phase
+                    data.readVarInt(); // remaining ticks
+                    for (int metrics = data.readVarInt(); metrics > 0; metrics--) {
+                        data.readUtf(); data.readUtf(); data.readVarInt(); data.readEnum(MetricDisplay.class);
+                    }
+                    for (int values = data.readVarInt(); values > 0; values--) {
+                        String key = data.readUtf();
+                        var value = ModePlayerValue.read(data);
+                        if (key.equals("bombPrompt")) result = value.value();
+                    }
+                } finally { data.release(); }
+            }
+            return result;
+        }
         boolean flag(ServerPlayer viewer, String key) { return text(viewer, key).equals("true"); }
         int number(ServerPlayer viewer, String key) { var text = text(viewer, key); return text.isEmpty() ? 0 : Integer.parseInt(text); }
         int number(String key) { return number(red, key); }

@@ -40,6 +40,7 @@ public final class SndBomb {
     public static final int RELEASE_GRACE_TICKS = 2;
     private final SndMap map;
     private final Map<UUID, Long> sequences = new HashMap<>();
+    private final Map<UUID, String> lastPrompts = new HashMap<>();
     private State state = State.INACTIVE;
     private UUID generation;
     private int round;
@@ -96,6 +97,7 @@ public final class SndBomb {
         fuseDeadline = 0;
         setOperation(null);
         sequences.clear();
+        lastPrompts.clear();
     }
 
     public boolean planted() { return state == State.PLANTED; }
@@ -123,8 +125,19 @@ public final class SndBomb {
 
     private void syncOperator(UUID id) {
         ServerPlayer player = online(id);
-        if (player != null) map.roomHandle().runtimeStatePort().ifPresent(port ->
-                ModNetworkChannel.sendToPlayer(new ModeRuntimeStatePacket(port.runtimeStateSnapshot(player)), player));
+        if (player != null) {
+            lastPrompts.put(id, interactionPrompt(player));
+            map.roomHandle().runtimeStatePort().ifPresent(port ->
+                    ModNetworkChannel.sendToPlayer(new ModeRuntimeStatePacket(port.runtimeStateSnapshot(player)), player));
+        }
+    }
+
+    /** Eligibility changes must not wait for the core's periodic room snapshot. */
+    private void syncPromptChanges() {
+        for (UUID id : map.getMapTeams().getJoinedUUID()) {
+            ServerPlayer player = online(id);
+            if (player != null && !interactionPrompt(player).equals(lastPrompts.get(id))) syncOperator(id);
+        }
     }
 
     private static void stopMotion(ServerPlayer player) {
@@ -192,11 +205,8 @@ public final class SndBomb {
                 return;
             }
             if (state == State.CARRIED && player.getUUID().equals(carrier)) {
-                String selected = siteAt(player.position());
-                Vec3 anchor = grounded(player.blockPosition());
-                if (!selected.isEmpty() && safePosition(player.blockPosition()) && siteContains(selected, anchor)) {
-                    begin(player, Action.PLANT, selected, anchor);
-                }
+                String selected = plantSite(player);
+                if (!selected.isEmpty()) begin(player, Action.PLANT, selected, grounded(player.blockPosition()));
             } else if (state == State.PLANTED && !map.isAttacker(player) && defuseReachable(player, position)) {
                 begin(player, Action.DEFUSE, site, position);
             }
@@ -217,6 +227,14 @@ public final class SndBomb {
 
     /** Run after deaths/invalid input, and before the room's elimination checks. */
     public Outcome tick() {
+        try {
+            return tickObjective();
+        } finally {
+            syncPromptChanges();
+        }
+    }
+
+    private Outcome tickObjective() {
         if (!current() || !map.isActiveCombat()) {
             setOperation(null);
             discardVisualEntity();
@@ -277,6 +295,7 @@ public final class SndBomb {
     /** Invoke before restoring/teleporting a player on death, leave, logout or unexpected respawn. */
     public void removePlayer(ServerPlayer player) {
         if (player == null) return;
+        lastPrompts.remove(player.getUUID());
         if (operation != null && operation.player.equals(player.getUUID())) setOperation(null);
         if (state == State.CARRIED && player.getUUID().equals(carrier)) drop(player);
     }
@@ -392,6 +411,23 @@ public final class SndBomb {
         return siteContains("B", pos) ? "B" : "";
     }
 
+    /** Shared by the actual PRESS route and the prompt; neither can grant planting on its own. */
+    private String plantSite(ServerPlayer player) {
+        if (state != State.CARRIED || !player.getUUID().equals(carrier) || !map.isAttacker(player)) return "";
+        String selected = siteAt(player.position());
+        return !selected.isEmpty() && safePosition(player.blockPosition())
+                && siteContains(selected, grounded(player.blockPosition())) ? selected : "";
+    }
+
+    private String interactionPrompt(ServerPlayer player) {
+        if (!current() || !map.isActiveCombat() || operation != null || !eligible(player)) return "none";
+        boolean attack = map.isAttacker(player);
+        if (state == State.GROUND && attack && reachable(player, position)) return "pickup";
+        if (!plantSite(player).isEmpty()) return "plant";
+        if (state == State.PLANTED && !attack && defuseReachable(player, position)) return "defuse";
+        return "none";
+    }
+
     private boolean siteContains(String site, Vec3 pos) {
         return siteArea(site).filter(area -> SndDeployment.containsHorizontal(area, pos)).isPresent();
     }
@@ -457,14 +493,7 @@ public final class SndBomb {
         int total = using ? (operation.action == Action.PLANT ? rules.plantTicks() : rules.defuseTicks()) : 0;
         values.put("actionTotal", ModePlayerValue.ofInt(total));
         values.put("actionProgress", ModePlayerValue.ofInt(using ? (int)Math.min(total, Math.max(0, now() - operation.started)) : 0));
-        String prompt = "none";
-        if (present && map.isActiveCombat() && eligible(viewer)) {
-            if (state == State.GROUND && attack && reachable(viewer, position)) prompt = "pickup";
-            else if (state == State.CARRIED && viewer.getUUID().equals(carrier) && !siteAt(viewer.position()).isEmpty()
-                    && safePosition(viewer.blockPosition())) prompt = "plant";
-            else if (state == State.PLANTED && !attack && defuseReachable(viewer, position)) prompt = "defuse";
-        }
-        values.put("bombPrompt", ModePlayerValue.ofString(prompt));
+        values.put("bombPrompt", ModePlayerValue.ofString(present ? interactionPrompt(viewer) : "none"));
     }
 
     private static void addCoordinates(Map<String, ModePlayerValue> values, String prefix, Vec3 pos) {

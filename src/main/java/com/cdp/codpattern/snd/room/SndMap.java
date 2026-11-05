@@ -12,6 +12,7 @@ import com.cdp.codpattern.app.match.runtime.termination.ModeForceEndHandler;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.fpsmatch.room.CodTdmRoomManager;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.network.SndSpectatorNetwork;
 import com.cdp.codpattern.snd.storage.SndDeployment;
 import com.mojang.logging.LogUtils;
 import com.phasetranscrystal.fpsmatch.core.data.AreaData;
@@ -66,6 +67,16 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public int currentRound() { return rounds.currentRound(); }
     public boolean isBombInteracting(UUID player) { return rounds.bomb.interacting(player); }
     public boolean isBombMovementBlocked(ServerPlayer player) { return rounds.bomb.movementBlocked(player); }
+    public boolean isSpectatorControlled(ServerPlayer player) { return rounds.spectators.controlled(player); }
+    public Optional<SndSpectatorNetwork.State> spectatorState(ServerPlayer player) { return rounds.spectators.state(player); }
+    public void enforceSpectatorCamera(ServerPlayer player) {
+        if (player != null && getServerLevel().getServer().isSameThread()) rounds.spectators.enforce(player);
+    }
+    public void spectatorInput(ServerPlayer player, UUID generation, int round, UUID session, long sequence,
+                               int direction, boolean blackoutReady) {
+        if (player != null && getServerLevel().getServer().isSameThread())
+            rounds.spectators.input(player, generation, round, session, sequence, direction, blackoutReady);
+    }
     public void bombInput(ServerPlayer player, UUID generation, int round, long sequence, SndBomb.Input input) {
         if (player != null && getServerLevel().getServer().isSameThread())
             rounds.bomb.input(player, generation, round, sequence, input);

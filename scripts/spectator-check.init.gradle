@@ -1,0 +1,6 @@
+// Isolate the expanded death/spectator regression suite from existing acceptance worlds.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        p.minecraft.runs.getByName('gameTestServer').workingDirectory p.file('build/gametest-spectator/run')
+    }
+}

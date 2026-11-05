@@ -32,6 +32,7 @@ public final class SndWarmupClientActions {
 
     public static boolean combatBlocked(Entity player) {
         if (player == null || player != Minecraft.getInstance().player) return false;
+        if (SndSpectatorClient.controlled()) return true;
         String room = ClientMatchState.roomContextName();
         return room != null && room.startsWith(SndAddon.GAME_TYPE + "|")
                 && ClientModeRuntimeState.snapshot(room).filter(state -> "WARMUP".equals(state.phaseKey())
