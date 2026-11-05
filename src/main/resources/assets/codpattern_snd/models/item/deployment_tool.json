@@ -1,0 +1,42 @@
+{
+  "parent": "minecraft:block/block",
+  "gui_light": "front",
+  "textures": {
+    "orange": "minecraft:block/orange_concrete",
+    "dark": "minecraft:block/black_concrete",
+    "light": "minecraft:block/yellow_terracotta",
+    "particle": "#orange"
+  },
+  "display": {
+    "gui": {"rotation": [10, 162, -6], "translation": [0, 0, 0], "scale": [0.92, 0.92, 0.92]},
+    "firstperson_righthand": {"rotation": [0, 195, 0], "translation": [0, 2, 0], "scale": [0.67, 0.67, 0.67]},
+    "thirdperson_righthand": {"rotation": [0, 180, 0], "translation": [0, 2, 1], "scale": [0.62, 0.62, 0.62]},
+    "ground": {"rotation": [0, 0, 0], "translation": [0, 2, 0], "scale": [0.55, 0.55, 0.55]}
+  },
+  "elements": [
+    {
+      "name": "Orange case", "from": [3,1,6], "to": [13,14,9],
+      "faces": {"down": {"texture":"#orange"}, "up": {"texture":"#orange"}, "north": {"texture":"#orange"}, "south": {"texture":"#orange"}, "west": {"texture":"#orange"}, "east": {"texture":"#orange"}}
+    },
+    {
+      "name": "Display", "from": [4,7,5.5], "to": [12,12.5,6],
+      "faces": {"down": {"texture":"#dark"}, "up": {"texture":"#dark"}, "north": {"texture":"#dark"}, "south": {"texture":"#dark"}, "west": {"texture":"#dark"}, "east": {"texture":"#dark"}}
+    },
+    {
+      "name": "Sight line", "from": [5,9,5.25], "to": [11,10,5.5],
+      "faces": {"down": {"texture":"#light"}, "up": {"texture":"#light"}, "north": {"texture":"#light"}, "south": {"texture":"#light"}, "west": {"texture":"#light"}, "east": {"texture":"#light"}}
+    },
+    {
+      "name": "Left button", "from": [4.5,3,5.5], "to": [6.5,5.5,6],
+      "faces": {"down": {"texture":"#dark"}, "up": {"texture":"#dark"}, "north": {"texture":"#dark"}, "south": {"texture":"#dark"}, "west": {"texture":"#dark"}, "east": {"texture":"#dark"}}
+    },
+    {
+      "name": "Right button", "from": [8.5,3,5.5], "to": [11,5.5,6],
+      "faces": {"down": {"texture":"#light"}, "up": {"texture":"#light"}, "north": {"texture":"#light"}, "south": {"texture":"#light"}, "west": {"texture":"#light"}, "east": {"texture":"#light"}}
+    },
+    {
+      "name": "Antenna", "from": [10.5,14,6.5], "to": [12,16,8.5],
+      "faces": {"down": {"texture":"#dark"}, "up": {"texture":"#dark"}, "north": {"texture":"#dark"}, "south": {"texture":"#dark"}, "west": {"texture":"#dark"}, "east": {"texture":"#dark"}}
+    }
+  ]
+}

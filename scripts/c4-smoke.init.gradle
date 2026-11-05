@@ -1,0 +1,20 @@
+// Isolated real-client probe. Production source sets and release JAR contents are unchanged.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        def smoke = p.sourceSets.create('sndC4Smoke') {
+            java.setSrcDirs([p.file('src/clientSmoke/java')])
+            compileClasspath = p.sourceSets.main.runtimeClasspath
+            runtimeClasspath = output + compileClasspath
+        }
+        def run = p.minecraft.runs.getByName('client')
+        def dir = p.file(p.findProperty('c4SmokeDir') ?: 'build/c4-ui-smoke')
+        run.workingDirectory dir
+        run.property 'snd.c4.smoke', 'true'
+        run.property 'snd.smoke.world', 'snd-smoke'
+        run.property 'snd.smoke.screenshots', 'true'
+        run.property 'snd.smoke.result', new File(dir, 'result.json').absolutePath
+        run.args '--width', '1000', '--height', '620'
+        run.mods.maybeCreate('codpattern_snd').source(smoke)
+        p.tasks.matching { it.name == 'runClient' }.configureEach { dependsOn p.tasks.named(smoke.classesTaskName) }
+    }
+}

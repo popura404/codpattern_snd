@@ -1,0 +1,729 @@
+package com.cdp.codpattern.snd.gametest;
+
+import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
+import com.cdp.codpattern.app.match.runtime.termination.ForceEndCoordinator;
+import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
+import com.cdp.codpattern.app.match.service.ModeRoomInteractionService;
+import com.cdp.codpattern.app.refit.service.AttachmentPresetRequestService;
+import com.cdp.codpattern.config.backpack.BackpackConfig;
+import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
+import com.cdp.codpattern.config.path.ConfigPath;
+import com.cdp.codpattern.core.refit.AttachmentEditSessionManager;
+import com.cdp.codpattern.snd.SndMatchRules;
+import com.cdp.codpattern.snd.room.SndMap;
+import com.cdp.codpattern.snd.storage.SndDeployment;
+import com.mojang.logging.LogUtils;
+import com.phasetranscrystal.fpsmatch.core.FPSMCore;
+import com.phasetranscrystal.fpsmatch.core.data.AreaData;
+import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
+import com.phasetranscrystal.fpsmatch.core.map.SpawnSafetyValidator;
+import com.tacz.guns.api.entity.IGunOperator;
+import com.tacz.guns.api.entity.ShootResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.projectile.ThrownEgg;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Real server ticks and the core event route; no reflection into the room's phase or clock. */
+@GameTestHolder("codpattern_snd")
+@PrefixGameTestTemplate(false)
+public final class SndLifecycleGameTests {
+    private SndLifecycleGameTests() { }
+
+    // The separate batch avoids another test's deliberate global map-data reload.
+    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1000)
+    public static void sixWinsSwapSidesAndRestoreBeforeReopening(GameTestHelper helper) throws Exception {
+        var run = new Run(helper);
+        try {
+            run.prepare();
+            helper.onEachTick(run::tick);
+        } catch (RuntimeException | Error failure) {
+            run.cleanup();
+            throw failure;
+        }
+    }
+
+    @GameTest(template = "empty", batch = "snd_warmup", timeoutTicks = 700)
+    public static void firstPreparationLastsFifteenSecondsAndLocksUntilCombat(GameTestHelper helper) throws Exception {
+        var check = new WarmupCheck(new Run(helper));
+        try {
+            check.begin();
+            helper.onEachTick(check::tick);
+        } catch (RuntimeException | Error failure) {
+            check.run.cleanup();
+            throw failure;
+        }
+    }
+
+    /** Exercise the normal 15s / 5s clocks rather than shortening them through test settings. */
+    private static final class WarmupCheck {
+        final Run run;
+        final GameTestHelper helper;
+        int stage;
+        long firstReadyAt, deadline;
+        Vec3 freePosition;
+
+        WarmupCheck(Run run) { this.run = run; helper = run.helper; }
+
+        void begin() {
+            var rules = SndMatchRules.current();
+            helper.assertTrue(rules.firstWarmupTicks() == 300 && rules.warmupTicks() == 100,
+                    "Default preparation must be 15 seconds initially and 5 seconds thereafter");
+            run.prepareBackpacks();
+            run.red.getInventory().setItem(8, new ItemStack(Items.GOLD_INGOT));
+            run.join(run.red, "red");
+            run.join(run.blue, "blue");
+            run.ready(run.red, true);
+            run.ready(run.blue, true);
+            firstReadyAt = now();
+            helper.assertTrue(run.phase().equals("WAITING"), "Readiness must enter preparation through the room tick route");
+        }
+
+        long now() { return helper.getLevel().getServer().overworld().getGameTime(); }
+
+        void tick() {
+            if (run.closed) return;
+            try {
+                helper.assertTrue(helper.getTick() < 690, "Preparation check timed out in stage " + stage);
+                switch (stage) {
+                    case 0 -> {
+                        if (run.phase().equals("WAITING")) return;
+                        preparation(300);
+                        run.selectBag(run.red, 2);
+                        helper.assertTrue(run.red.getInventory().getItem(8).is(Items.GOLD_INGOT)
+                                        && run.red.getInventory().getItem(0).isEmpty(),
+                                "Preparation selection must not issue combat equipment early");
+                        disturbPosition();
+                        stage = 1;
+                    }
+                    case 1 -> {
+                        anchored();
+                        stage = 2;
+                    }
+                    case 2 -> {
+                        if (run.phase().equals("WARMUP")) {
+                            helper.assertTrue(now() <= deadline, "Expired preparation was not advanced by the room tick");
+                            return;
+                        }
+                        helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline
+                                        && now() - firstReadyAt >= 300,
+                                "First preparation ended before fifteen full server seconds");
+                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.IRON_INGOT),
+                                "The backpack selected during preparation must be issued in this round");
+                        helper.assertTrue(!run.map.isPreparing() && run.red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0,
+                                "Combat must release preparation restrictions");
+                        combatActions(false);
+                        freePosition = run.red.position().add(1, 0, 0);
+                        run.red.moveTo(freePosition.x, freePosition.y, freePosition.z);
+                        stage = 3;
+                    }
+                    case 3 -> {
+                        unanchored(run.red);
+                        run.kill(run.blue);
+                        stage = 4;
+                    }
+                    case 4 -> {
+                        if (!run.phase().equals("WARMUP")) return;
+                        helper.assertTrue(run.integer("round") == 2, "Expected the second round");
+                        preparation(100);
+                        run.selectBag(run.red, 1);
+                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.IRON_INGOT),
+                                "Later preparation must also wait until combat before issuing the new backpack");
+                        disturbPosition();
+                        stage = 5;
+                    }
+                    case 5 -> {
+                        anchored();
+                        stage = 6;
+                    }
+                    case 6 -> {
+                        if (run.phase().equals("WARMUP")) return;
+                        helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline,
+                                "Later preparation ended before five full server seconds");
+                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.DIAMOND),
+                                "Second-round preparation selection was deferred to the wrong round");
+                        var result = run.termination.forceEnd(helper.getLevel().getServer().createCommandSourceStack(),
+                                run.map.roomId(), run.termination.generation(run.map.roomId()));
+                        helper.assertTrue(result.outcome() == ForceEndCoordinator.Outcome.COMPLETED, "Force end failed");
+                        run.assertRecovered(run.red, true);
+                        run.ready(run.red, true);
+                        run.ready(run.blue, true);
+                        stage = 7;
+                    }
+                    case 7 -> {
+                        if (run.phase().equals("WAITING")) return;
+                        preparation(300);
+                        run.ready(run.blue, false);
+                        helper.assertTrue(run.phase().equals("WAITING") && !run.map.isPreparing(),
+                                "Unready must cancel and release the initial preparation");
+                        freePosition = run.red.position().add(1, 0, 0);
+                        run.red.moveTo(freePosition.x, freePosition.y, freePosition.z);
+                        stage = 8;
+                    }
+                    case 8 -> {
+                        unanchored(run.red);
+                        run.ready(run.red, true);
+                        run.ready(run.blue, true);
+                        stage = 9;
+                    }
+                    case 9 -> {
+                        if (run.phase().equals("WAITING")) return;
+                        preparation(300);
+                        run.leave(run.red);
+                        helper.assertTrue(run.phase().equals("WAITING") && !run.map.checkGameHasPlayer(run.red),
+                                "Leaving must cancel initial preparation and detach the player");
+                        freePosition = run.red.position().add(1, 0, 0);
+                        run.red.moveTo(freePosition.x, freePosition.y, freePosition.z);
+                        stage = 10;
+                    }
+                    case 10 -> {
+                        unanchored(run.red);
+                        run.cleanup();
+                        helper.succeed();
+                    }
+                    default -> throw new AssertionError(stage);
+                }
+            } catch (RuntimeException | Error failure) {
+                LogUtils.getLogger().error("S&D preparation GameTest failed in stage {} with {}", stage, run.snapshot(run.red), failure);
+                run.diagnoseRecovery();
+                run.cleanup();
+                throw failure;
+            }
+        }
+
+        void preparation(int duration) {
+            var snapshot = run.snapshot(run.red);
+            helper.assertTrue(snapshot.phaseKey().equals("WARMUP") && run.map.isPreparing(), "Expected active preparation");
+            helper.assertTrue(snapshot.remainingTimeTicks() >= duration - 1 && snapshot.remainingTimeTicks() <= duration,
+                    "Wrong preparation duration: " + snapshot.remainingTimeTicks() + " expected " + duration);
+            deadline = now() + snapshot.remainingTimeTicks();
+            helper.assertTrue(run.red.getAttributeValue(Attributes.MOVEMENT_SPEED) == 0, "Preparation permits walking");
+            var incoming = new LivingHurtEvent(run.red, run.red.damageSources().playerAttack(run.blue), 5);
+            MinecraftForge.EVENT_BUS.post(incoming);
+            helper.assertTrue(incoming.isCanceled(), "Preparation permits incoming damage");
+            var outgoing = new LivingHurtEvent(run.late, run.late.damageSources().playerAttack(run.red), 5);
+            MinecraftForge.EVENT_BUS.post(outgoing);
+            helper.assertTrue(outgoing.isCanceled(), "Preparation permits damage to a player outside the room");
+            combatActions(true);
+        }
+
+        void combatActions(boolean preparing) {
+            var player = run.red;
+            var operator = IGunOperator.fromLivingEntity(player);
+            var holder = operator.getDataHolder();
+            var originalGun = holder.currentGunItem;
+            long beforeShot = holder.shootTimestamp;
+            long beforeLastShot = holder.lastShootTimestamp;
+            try {
+                // Native TaCZ returns NOT_DRAW with no drawn gun; FORGE_EVENT_CANCEL proves that
+                // the real public shooting entry was intercepted earlier by the preparation guard.
+                holder.currentGunItem = null;
+                var shot = operator.shoot(() -> 0f, () -> 0f, 0L);
+                helper.assertTrue(shot == (preparing ? ShootResult.FORGE_EVENT_CANCEL : ShootResult.NOT_DRAW),
+                        "TaCZ shooting guard is incorrect in " + run.phase() + ": " + shot);
+                if (preparing) helper.assertTrue(holder.shootTimestamp == beforeShot && holder.lastShootTimestamp == beforeLastShot,
+                        "Rejected preparation shooting changed TaCZ's shot state");
+            } finally {
+                holder.currentGunItem = originalGun;
+            }
+
+            var level = helper.getLevel();
+            var search = player.getBoundingBox().inflate(8);
+            var before = level.getEntitiesOfClass(ThrownEgg.class, search).stream().map(Entity::getUUID).toList();
+            var originalOffhand = player.getOffhandItem().copy();
+            try {
+                var eggs = new ItemStack(Items.EGG, 2);
+                player.setItemInHand(InteractionHand.OFF_HAND, eggs);
+                // This is vanilla's actual server item-use path, including Forge's right-click gate.
+                var result = player.gameMode.useItem(player, level, eggs, InteractionHand.OFF_HAND);
+                var created = level.getEntitiesOfClass(ThrownEgg.class, search).stream()
+                        .filter(entity -> !before.contains(entity.getUUID())).toList();
+                try {
+                    helper.assertTrue(eggs.getCount() == (preparing ? 2 : 1)
+                                    && created.size() == (preparing ? 0 : 1)
+                                    && result.consumesAction() != preparing,
+                            "Vanilla throw gate consumed an item/spawned a projectile during preparation, or stayed locked in combat");
+                } finally {
+                    created.forEach(Entity::discard);
+                }
+            } finally {
+                player.setItemInHand(InteractionHand.OFF_HAND, originalOffhand);
+            }
+        }
+
+        void disturbPosition() {
+            var position = run.red.position();
+            run.red.moveTo(position.x + 1, position.y + .42, position.z + 1);
+            run.red.setDeltaMovement(1, .42, 1);
+            run.red.fallDistance = 5;
+            run.red.setSprinting(true);
+        }
+
+        void anchored() {
+            helper.assertTrue(run.red.position().distanceToSqr(Vec3.atBottomCenterOf(run.attack)) < 1.0E-8
+                            && run.red.getDeltaMovement().lengthSqr() < 1.0E-8 && run.red.fallDistance == 0,
+                    "Preparation must restore its server anchor and clear jumping, movement and falling");
+        }
+
+        void unanchored(ServerPlayer player) {
+            helper.assertTrue(player.position().distanceToSqr(freePosition) < 1.0E-8
+                            && player.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0,
+                    "An ended preparation pulled a released player back or kept movement locked");
+        }
+    }
+
+    @GameTest(template = "empty", batch = "snd_recovery", timeoutTicks = 200)
+    public static void pendingRecoveryBlocksRestartUntilLandingIsRestored(GameTestHelper helper) throws Exception {
+        var run = new Run(helper);
+        var level = helper.getLevel();
+        var overworld = level.getServer().overworld();
+        var originalSpawn = overworld.getSharedSpawnPos();
+        float originalAngle = overworld.getSharedSpawnAngle();
+        var oldHomeFloor = level.getBlockState(run.home.below());
+        var oldExitFloor = level.getBlockState(run.exit.below());
+        try {
+            run.join(run.red, "red");
+            run.join(run.blue, "blue");
+            run.ready(run.red, true);
+            run.ready(run.blue, true);
+            run.fastStart();
+            helper.assertTrue(run.phase().equals("WARMUP"), "Recovery fixture must own an active match");
+            var generation = run.termination.generation(run.map.roomId());
+            level.setBlockAndUpdate(run.home.below(), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(run.exit.below(), Blocks.AIR.defaultBlockState());
+            overworld.setDefaultSpawnPos(originalSpawn.atY(overworld.getMaxBuildHeight() + 1), originalAngle);
+            var pending = run.termination.forceEnd(level.getServer().createCommandSourceStack(), run.map.roomId(), generation);
+            helper.assertTrue(pending.outcome() == ForceEndCoordinator.Outcome.PENDING
+                            && run.termination.playerPending(run.red.getUUID()) && run.map.recoveryBlocked(),
+                    "An unsafe return must remain pending: " + pending);
+            helper.assertTrue(!run.map.isDeploymentEditable() && run.termination.hasLease(run.map.roomId()),
+                    "Pending recovery must retain the map lease and lock editing");
+            helper.assertTrue(!run.map.roomHandle().readyPort().orElseThrow().setPlayerReady(run.red, true),
+                    "Pending player recovery cannot ready a new match");
+            var rejected = ModeRoomInteractionService.joinRoom(run.late, run.map.roomId().encode(), "red");
+            helper.assertTrue(!rejected.success() && !run.map.checkGameHasPlayer(run.late), "Pending recovery admitted another player");
+            run.map.startGame();
+            helper.assertTrue(run.phase().equals("WAITING"), "Pending recovery restarted a match");
+            level.setBlockAndUpdate(run.home.below(), oldHomeFloor);
+            level.setBlockAndUpdate(run.exit.below(), oldExitFloor);
+            overworld.setDefaultSpawnPos(originalSpawn, originalAngle);
+            var done = run.termination.forceEnd(level.getServer().createCommandSourceStack(), run.map.roomId(), generation);
+            helper.assertTrue(done.outcome() == ForceEndCoordinator.Outcome.COMPLETED && !run.map.recoveryBlocked(),
+                    "Retry must finish the same recovery operation: " + done);
+            run.assertRecovered(run.red, false);
+            run.assertRecovered(run.blue, false);
+            run.ready(run.red, true);
+            run.ready(run.blue, true);
+            run.fastStart();
+            helper.assertTrue(run.phase().equals("WARMUP") && !generation.equals(run.termination.generation(run.map.roomId())),
+                    "Recovered room must start a new lifecycle");
+            helper.succeed();
+        } finally {
+            level.setBlockAndUpdate(run.home.below(), oldHomeFloor);
+            level.setBlockAndUpdate(run.exit.below(), oldExitFloor);
+            overworld.setDefaultSpawnPos(originalSpawn, originalAngle);
+            run.cleanup();
+        }
+    }
+
+    private static final class Run {
+        final GameTestHelper helper;
+        final SndMap map;
+        final RoomTerminationService termination;
+        final ServerPlayer red, blue, late;
+        final List<ServerPlayer> players;
+        final BlockPos home, attack, defend, exit;
+        UUID firstGeneration;
+        int observedRound, warmupRound, stage;
+        long warmupStarted;
+        boolean closed, endedObserved, timeoutObserved;
+
+        Run(GameTestHelper helper) throws Exception {
+            this.helper = helper;
+            var level = helper.getLevel();
+            helper.assertTrue(level.getServer() instanceof GameTestServer, "Use the isolated GameTest server");
+            home = helper.absolutePos(new BlockPos(0, 2, 0));
+            attack = home.offset(1, 0, 2);
+            defend = home.offset(7, 0, 2);
+            exit = home.offset(4, 0, 7);
+            // Production GameTest worlds can contain aquifers at this underground height.
+            // Seal the fixture before clearing its interior so external lava/water cannot
+            // reach the recovery point while the match advances through real world ticks.
+            for (int x = -3; x <= 10; x++) for (int z = -3; z <= 10; z++) {
+                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.STONE.defaultBlockState());
+                if (x == -3 || x == 10 || z == -3 || z == 10) {
+                    for (int y = -1; y <= 4; y++)
+                        level.setBlockAndUpdate(home.offset(x, y, z), Blocks.STONE.defaultBlockState());
+                }
+            }
+            for (int x = -2; x <= 9; x++) for (int z = -2; z <= 9; z++) {
+                var feet = home.offset(x, 0, z);
+                level.setBlockAndUpdate(feet.below(), Blocks.STONE.defaultBlockState());
+                for (int y = 0; y <= 3; y++) level.setBlockAndUpdate(feet.above(y), Blocks.AIR.defaultBlockState());
+            }
+            map = new SndMap(level, "snd-cycle-" + UUID.randomUUID().toString().substring(0, 8),
+                    new AreaData(home.offset(-2, -1, -2), home.offset(9, 3, 9)));
+            map.replaceDeployment(new SndDeployment(List.of(point(attack)), List.of(point(defend)),
+                    Optional.of(point(home.offset(4, 0, 2))),
+                    Optional.of(new AreaData(home.offset(1, 0, 5), home.offset(2, 2, 6))),
+                    Optional.of(new AreaData(home.offset(6, 0, 5), home.offset(7, 2, 6))), Optional.of(point(exit))));
+            FPSMCore.getInstance().registerMap(map.getGameType(), map);
+            termination = RoomTerminationService.get(level.getServer());
+            red = SndRoomGameTests.player(helper, "snd-red", new ArrayList<>());
+            blue = SndRoomGameTests.player(helper, "snd-blue", new ArrayList<>());
+            late = SndRoomGameTests.player(helper, "snd-late", new ArrayList<>());
+            players = List.of(red, blue, late);
+            for (var player : players) {
+                online(player, true);
+                // Spectator cameras move their owner's chunk tickets through vanilla ChunkMap.
+                // Merely registering the UUID lookup is insufficient for that real code path.
+                level.addNewPlayer(player);
+            }
+        }
+
+        SpawnPointData point(BlockPos pos) { return new SpawnPointData(helper.getLevel().dimension(), pos, 0, 0); }
+
+        void prepareBackpacks() {
+            for (var player : players) {
+                var data = BackpackConfigRepository.loadOrCreatePlayer(player.getUUID().toString(),
+                        ConfigPath.SERVERBACKPACK.getPath(player.server));
+                var first = new BackpackConfig.Backpack("cycle first");
+                first.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:diamond", 1));
+                var second = new BackpackConfig.Backpack("cycle next");
+                second.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:iron_ingot", 1));
+                data.getBackpacks_MAP().put(1, first);
+                data.getBackpacks_MAP().put(2, second);
+                data.setSelectedBackpack(1);
+            }
+            BackpackConfigRepository.save();
+        }
+
+        void prepare() {
+            helper.assertTrue(map.deployment().problems(map).isEmpty(), "Fixture must be playable");
+            prepareBackpacks();
+            red.getInventory().setItem(8, new ItemStack(Items.GOLD_INGOT));
+            join(red, "red");
+            ready(red, true);
+            map.startGame();
+            helper.assertTrue(phase().equals("WAITING"), "A single team cannot start");
+            join(blue, "blue");
+            map.startGame();
+            helper.assertTrue(phase().equals("WAITING"), "An unready player must prevent start");
+            helper.assertTrue(AttachmentPresetRequestService.prepare(red, UUID.randomUUID(), 3, "primary").isPresent()
+                            && AttachmentEditSessionManager.hasSession(red.getUUID()),
+                    "The real gun preset must be editable while waiting, to prove the later combat rejection");
+            ready(blue, true);
+            fastStart();
+            helper.assertTrue(phase().equals("WARMUP"), "Both ready teams enter warmup");
+            helper.assertTrue(!AttachmentEditSessionManager.hasSession(red.getUUID())
+                            && red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Starting warmup must restore and close an open refit preview");
+            helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) == 0, "Warmup locks movement");
+            var blocked = new LivingHurtEvent(red, red.damageSources().playerAttack(blue), 5);
+            MinecraftForge.EVENT_BUS.post(blocked);
+            helper.assertTrue(blocked.isCanceled(), "Warmup damage must be canceled through the core event route");
+            ready(blue, false);
+            helper.assertTrue(phase().equals("WAITING") && map.isDeploymentEditable(), "Unready cancels first warmup");
+            helper.assertTrue(red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Cancelled warmup must not clear undistributed inventory");
+            assertRecovered(red, false);
+            helper.assertTrue(!termination.hasLease(map.roomId()), "Canceled start releases the lifecycle lease");
+            ready(red, true);
+            ready(blue, true);
+            fastStart();
+            firstGeneration = termination.generation(map.roomId());
+        }
+
+        /** Apply supported server settings only while taking a match snapshot, then restore them. */
+        void fastStart() {
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2,
+                    "ROUND_RESULT", 1, "MATCH_RESULT", 1, "WINS", 6), map::startGame);
+        }
+
+        void tick() {
+            if (closed) return;
+            try {
+                helper.assertTrue(helper.getTick() < 990, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
+                switch (stage) {
+                    case 0 -> playSixWins();
+                    case 1 -> waitForNormalRecovery();
+                    case 2 -> verifyTimeoutAndForfeit();
+                    case 3 -> waitForForfeitRecovery();
+                    case 4 -> verifyAutomaticReadyStart();
+                    default -> throw new AssertionError(stage);
+                }
+            } catch (RuntimeException | Error failure) {
+                LogUtils.getLogger().error("S&D lifecycle GameTest failed in stage {} with {}", stage, snapshot(red), failure);
+                diagnoseRecovery();
+                cleanup();
+                throw failure;
+            }
+        }
+
+        void playSixWins() {
+            String phase = phase();
+            int round = integer("round");
+            if (phase.equals("WARMUP") && round != warmupRound) {
+                warmupRound = round;
+                warmupStarted = helper.getTick();
+                helper.assertTrue(!map.isDeploymentEditable(), "Deployment must be locked through the match");
+                helper.assertTrue(red.blockPosition().equals(round <= 3 ? attack : defend), "Red role spawn incorrect in round " + round);
+                helper.assertTrue(blue.blockPosition().equals(round <= 3 ? defend : attack), "Blue role spawn incorrect in round " + round);
+                helper.assertTrue(text("attackers").equals(round <= 3 ? "red" : "blue"), "Sides must exchange at round 4");
+            }
+            if (phase.equals("PLAYING") && round > observedRound) {
+                helper.assertTrue(helper.getTick() - warmupStarted >= 19, "Countdown advanced faster than the server tick clock");
+                helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0, "Action must unlock movement");
+                helper.assertTrue(red.getInventory().getItem(0).is(round == 1 ? Items.DIAMOND : Items.IRON_INGOT),
+                        "Selected backpack was not distributed at round start " + round);
+                helper.assertTrue(!red.isSpectator() && !blue.isSpectator(), "Round participants need one fresh life");
+                var enemyHit = new LivingHurtEvent(blue, blue.damageSources().playerAttack(red), 5);
+                MinecraftForge.EVENT_BUS.post(enemyHit);
+                helper.assertTrue(!enemyHit.isCanceled(), "An alive enemy must be damageable");
+                if (round == 1) {
+                    // A real valid gun preset would swap the live inventory without the addon guard.
+                    helper.assertTrue(AttachmentPresetRequestService.prepare(red, UUID.randomUUID(), 3, "primary").isEmpty()
+                                    && !AttachmentEditSessionManager.hasSession(red.getUUID())
+                                    && red.getInventory().getItem(0).is(Items.DIAMOND), "Combat refit opened or changed the live inventory");
+                    var selected = BackpackConfigRepository.getOrCreatePlayerData(red.getUUID().toString());
+                    selected.setSelectedBackpack(2);
+                    BackpackConfigRepository.save();
+                    map.roomHandle().kitDistributionPort().orElseThrow().onBackpackSelected(red, 2);
+                    helper.assertTrue(red.getInventory().getItem(0).is(Items.DIAMOND), "Selecting a bag must not refresh combat inventory");
+                    join(late, "blue");
+                    helper.assertTrue(late.isSpectator() && integer("blueAlive") == 1, "Late join must wait for the next round");
+                } else {
+                    helper.assertTrue(!late.isSpectator() && integer("blueAlive") == 2, "Late player did not receive the next-round life");
+                    var friendly = new LivingHurtEvent(blue, blue.damageSources().playerAttack(late), 5);
+                    MinecraftForge.EVENT_BUS.post(friendly);
+                    helper.assertTrue(friendly.isCanceled(), "Friendly fire must be blocked");
+                }
+                kill(blue);
+                if (round == 1) {
+                    leave(blue);
+                    join(blue, "blue");
+                    helper.assertTrue(blue.isSpectator() && integer("blueAlive") == 0, "Rejoining restored a consumed round life");
+                } else {
+                    helper.assertTrue(blue.getCamera() == late, "Dead player must follow a living teammate");
+                    kill(late);
+                }
+                kill(blue); // duplicate death events cannot produce another result
+                observedRound = round;
+            }
+            if (phase.equals("ROUND_END")) {
+                helper.assertTrue(integer("redScore") == observedRound && integer("blueScore") == 0,
+                        "Round result must settle exactly once");
+            }
+            if (phase.equals("ENDED")) {
+                helper.assertTrue(observedRound == 6 && integer("redScore") == 6 && integer("blueScore") == 0,
+                        "Six wins must finish the match");
+                endedObserved = true;
+                stage = 1;
+            }
+        }
+
+        void waitForNormalRecovery() {
+            if (!phase().equals("WAITING")) return;
+            helper.assertTrue(endedObserved && integer("round") == 0 && integer("redScore") == 0, "Normal completion must reset state");
+            helper.assertTrue(map.deletionMembers().size() == 3, "Normal end retains room membership");
+            for (var player : players) assertRecovered(player, true);
+            helper.assertTrue(!termination.hasLease(map.roomId()), "Normal completion releases lease");
+            map.startGame();
+            helper.assertTrue(phase().equals("WAITING"), "Cleared readiness must prevent automatic rematch");
+            players.forEach(p -> ready(p, true));
+            fastStart();
+            helper.assertTrue(!firstGeneration.equals(termination.generation(map.roomId())), "Rematch must have a fresh lifecycle generation");
+            var forced = termination.forceEnd(helper.getLevel().getServer().createCommandSourceStack(), map.roomId(),
+                    termination.generation(map.roomId()));
+            helper.assertTrue(forced.outcome() == ForceEndCoordinator.Outcome.COMPLETED, "Force end must complete: " + forced);
+            helper.assertTrue(phase().equals("WAITING") && map.deletionMembers().size() == 3, "Force end must restore the retained lobby");
+            players.forEach(p -> assertRecovered(p, true));
+            players.forEach(p -> ready(p, true));
+            fastStart();
+            stage = 2;
+        }
+
+        void verifyTimeoutAndForfeit() {
+            if (phase().equals("ROUND_END")) {
+                helper.assertTrue(integer("round") == 1 && integer("blueScore") == 1 && integer("redScore") == 0,
+                        "Action timeout awards the defending team exactly once");
+                timeoutObserved = true;
+                // Emptying one team between rounds must end the match instead of looping empty rounds.
+                leave(blue);
+                leave(late);
+                stage = 3;
+            }
+        }
+
+        void waitForForfeitRecovery() {
+            if (phase().equals("ENDED")) {
+                helper.assertTrue(text("roundWinner").equals("red"), "The remaining team wins by forfeit");
+            }
+            if (!phase().equals("WAITING")) return;
+            helper.assertTrue(timeoutObserved, "Timeout branch was not exercised");
+            assertRecovered(red, true);
+            leave(red);
+            helper.assertTrue(map.deletionMembers().isEmpty() && !termination.hasLease(map.roomId()), "Final exit must release empty room");
+            // Reopening and disconnecting during first warmup must cancel and restore the remaining member.
+            join(red, "red");
+            join(blue, "blue");
+            ready(red, true);
+            ready(blue, true);
+            fastStart();
+            map.onPlayerLoggedOut(blue);
+            helper.assertTrue(phase().equals("WAITING") && !map.checkGameHasPlayer(blue), "Disconnect must cancel initial warmup");
+            assertRecovered(red, true);
+            leave(red);
+            helper.assertTrue(map.deletionMembers().isEmpty() && !termination.hasLease(map.roomId()), "Disconnected lobby leaked a lifecycle lease");
+            join(red, "red");
+            join(blue, "blue");
+            ready(red, true);
+            ready(blue, true);
+            // Do not invoke startGame here. The core's next room tick must discover readiness.
+            helper.assertTrue(phase().equals("WAITING"), "Preparing should wait for the shared tick route");
+            stage = 4;
+        }
+
+        void verifyAutomaticReadyStart() {
+            if (phase().equals("WAITING")) return;
+            helper.assertTrue(phase().equals("WARMUP") && integer("round") == 1,
+                    "All-ready lobby must start automatically through the core room tick route");
+            cleanup();
+            helper.succeed();
+        }
+
+        void kill(ServerPlayer player) {
+            player.setHealth(0);
+            var event = new LivingDeathEvent(player, player.damageSources().playerAttack(red));
+            MinecraftForge.EVENT_BUS.post(event);
+            helper.assertTrue(event.isCanceled() && player.getHealth() == player.getMaxHealth() && player.isSpectator(),
+                    "Death route must restore health and spectate without vanilla respawn");
+            helper.assertTrue(map.checkGameHasPlayer(player) && !map.checkSpecHasPlayer(player), "Dead player lost their logical team");
+        }
+
+        void assertRecovered(ServerPlayer player, boolean emptyInventory) {
+            helper.assertTrue(player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE && player.getCamera() == player
+                            && player.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0 && !termination.playerPending(player.getUUID()),
+                    "Player controls or recovery evidence remain pending for " + player.getScoreboardName());
+            helper.assertTrue(player.blockPosition().equals(exit), "Recovery must use the deployed match-end point");
+            if (emptyInventory) helper.assertTrue(player.getInventory().isEmpty(), "Round equipment survived recovery");
+        }
+
+        /** Failure-only evidence; capture collision state before cleanup can change the fixture. */
+        void diagnoseRecovery() {
+            var log = LogUtils.getLogger();
+            var level = helper.getLevel();
+            for (var player : players) {
+                log.error("SND_RECOVERY_DIAG player={} uuid={} pos={} box={} mode={} camera={} health={} onGround={} noPhysics={} pending={}",
+                        player.getScoreboardName(), player.getUUID(), player.position(), player.getBoundingBox(),
+                        player.gameMode.getGameModeForPlayer(), player.getCamera().getUUID(), player.getHealth(),
+                        player.onGround(), player.noPhysics, termination.playerPending(player.getUUID()));
+                for (var target : List.of(exit, home)) {
+                    try {
+                        var box = player.getBoundingBox().move(target.getX() + .5 - player.getX(),
+                                target.getY() - player.getY(), target.getZ() + .5 - player.getZ());
+                        var entities = level.getEntities(player, box).stream().map(entity ->
+                                entity.getType() + " " + entity.getUUID() + " pos=" + entity.position()
+                                        + " box=" + entity.getBoundingBox() + " collidable=" + entity.canBeCollidedWith()
+                                        + " noPhysics=" + entity.noPhysics).toList();
+                        var blockShapes = new ArrayList<Object>();
+                        level.getBlockCollisions(player, box).forEach(shape -> blockShapes.add(shape.toAabbs()));
+                        log.error("SND_RECOVERY_DIAG player={} target={} translatedBox={} ground={} feet={} head={} safeGround={} spawnSafe={} noCollision={} entityShapes={} blockShapes={} entities={}",
+                                player.getScoreboardName(), target, box, level.getBlockState(target.below()),
+                                level.getBlockState(target), level.getBlockState(target.above()),
+                                SndDeployment.safeGround(level, point(target)), SpawnSafetyValidator.isSafe(level, player, point(target)),
+                                level.noCollision(player, box), level.getEntityCollisions(player, box).stream().map(shape -> shape.toAabbs()).toList(),
+                                blockShapes, entities);
+                    } catch (RuntimeException error) {
+                        log.error("SND_RECOVERY_DIAG collision probe failed for " + player.getScoreboardName() + " at " + target, error);
+                    }
+                }
+            }
+            // The test has already failed. Only after preserving every player's original evidence,
+            // retry the same public teleport for a verified candidate so swallowed core exceptions are visible.
+            for (var player : players) {
+                var box = player.getBoundingBox().move(exit.getX() + .5 - player.getX(),
+                        exit.getY() - player.getY(), exit.getZ() + .5 - player.getZ());
+                if (!SndDeployment.safeGround(level, point(exit)) || !level.noCollision(player, box)) continue;
+                try {
+                    player.stopRiding();
+                    player.teleportTo(level, exit.getX() + .5, exit.getY(), exit.getZ() + .5, 0, 0);
+                    log.error("SND_RECOVERY_DIAG teleport retry player={} target={} resultPos={} correctLevel={}",
+                            player.getScoreboardName(), exit, player.position(), player.serverLevel() == level);
+                } catch (RuntimeException error) {
+                    log.error("SND_RECOVERY_DIAG public teleport failed for " + player.getScoreboardName(), error);
+                }
+            }
+        }
+
+        void join(ServerPlayer player, String team) {
+            var result = ModeRoomInteractionService.joinRoom(player, map.roomId().encode(), team);
+            helper.assertTrue(result.success(), "Join failed: " + result);
+        }
+        void leave(ServerPlayer player) {
+            var result = ModeRoomInteractionService.leaveRoom(player);
+            helper.assertTrue(result.success(), "Leave failed: " + result);
+        }
+        void ready(ServerPlayer player, boolean ready) {
+            helper.assertTrue(map.roomHandle().readyPort().orElseThrow().setPlayerReady(player, ready), "Ready action rejected");
+        }
+        void selectBag(ServerPlayer player, int id) {
+            var data = BackpackConfigRepository.getOrCreatePlayerData(player.getUUID().toString());
+            data.setSelectedBackpack(id);
+            BackpackConfigRepository.save();
+            map.roomHandle().kitDistributionPort().orElseThrow().onBackpackSelected(player, id);
+        }
+        ModeRuntimeStateSnapshot snapshot(ServerPlayer player) { return map.roomHandle().runtimeStatePort().orElseThrow().runtimeStateSnapshot(player); }
+        String phase() { return snapshot(red).phaseKey(); }
+        String text(String key) { return snapshot(red).playerValues().get(key).value(); }
+        int integer(String key) { return Integer.parseInt(text(key)); }
+
+        void cleanup() {
+            if (closed) return;
+            closed = true;
+            try { termination.forceEnd(helper.getLevel().getServer().createCommandSourceStack(), map.roomId(), termination.generation(map.roomId())); }
+            catch (RuntimeException ignored) { }
+            for (var player : players) {
+                try { if (map.checkGameHasPlayer(player)) map.leave(player); } catch (RuntimeException ignored) { }
+                try { online(player, false); } catch (Exception failure) { throw new IllegalStateException(failure); }
+                player.serverLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+            }
+            FPSMCore.getInstance().unregisterMap(map);
+            map.getMapTeams().retireCreatedScoreboardTeams();
+        }
+    }
+
+    /** Only register the online lookup, avoiding a network client or an extra vanilla player tick. */
+    @SuppressWarnings("unchecked")
+    private static void online(ServerPlayer player, boolean present) throws IllegalAccessException {
+        for (var field : net.minecraft.server.players.PlayerList.class.getDeclaredFields()) {
+            if (Map.class.isAssignableFrom(field.getType()) && field.getGenericType().getTypeName().contains("UUID")
+                    && field.getGenericType().getTypeName().contains("ServerPlayer")) {
+                field.setAccessible(true);
+                var players = (Map<UUID, ServerPlayer>) field.get(player.server.getPlayerList());
+                if (present) players.put(player.getUUID(), player); else players.remove(player.getUUID());
+                return;
+            }
+        }
+        throw new IllegalStateException("PlayerList online lookup was not found");
+    }
+}

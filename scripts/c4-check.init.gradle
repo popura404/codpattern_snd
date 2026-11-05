@@ -1,0 +1,6 @@
+// Keep the C4 GameTest world separate from earlier development and production smoke worlds.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        p.minecraft.runs.getByName('gameTestServer').workingDirectory p.file('build/gametest-c4/run')
+    }
+}

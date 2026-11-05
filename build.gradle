@@ -1,0 +1,83 @@
+buildscript {
+    repositories {
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT'
+    }
+}
+
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.2.0.7-dev-SNAPSHOT'
+}
+
+apply plugin: 'org.spongepowered.mixin'
+
+group = 'com.cdp.codpattern.snd'
+version = mod_version
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'parchment', version: '2023.09.03-1.20.1'
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', layout.buildDirectory.file('createSrgToMcp/output.srg').get().asFile.absolutePath
+            mods {
+                codpattern_snd { source sourceSets.main }
+            }
+        }
+        client { }
+        server { args '--nogui' }
+        gameTestServer {
+            workingDirectory layout.buildDirectory.dir('gametest/run').get().asFile
+            jvmArgs '--add-modules=jdk.random'
+            property 'forge.enabledGameTestNamespaces', 'codpattern_snd'
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, 'codpattern_snd.refmap.json'
+    config 'codpattern_snd.mixins.json'
+}
+
+// Use the sibling release JAR when developing both projects together.
+def mainJar = file(findProperty('codpatternJar') ?: '../codPattern/build/reobfJar/output.jar')
+repositories {
+    if (mainJar.isFile()) {
+        ivy {
+            name = 'localCodPattern'
+            url = mainJar.parentFile.toURI()
+            patternLayout { artifact mainJar.name }
+            metadataSources { artifact() }
+            content { includeVersion 'local.codpattern', 'codpattern', codpattern_version }
+        }
+    }
+    maven { url = 'https://www.cursemaven.com'; content { includeGroup 'curse.maven' } }
+    maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
+    implementation fg.deobf(mainJar.isFile() ? "local.codpattern:codpattern:${codpattern_version}"
+            : "maven.modrinth:cod-pattern:${codpattern_version}")
+    implementation fg.deobf('curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543')
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+tasks.named('processResources', ProcessResources) {
+    inputs.properties(mod_version: version, codpattern_version: codpattern_version)
+    filesMatching('META-INF/mods.toml') {
+        expand(mod_version: version, codpattern_version: codpattern_version)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('jar') {
+    manifest.attributes('MixinConfigs': 'codpattern_snd.mixins.json')
+    finalizedBy 'reobfJar'
+}

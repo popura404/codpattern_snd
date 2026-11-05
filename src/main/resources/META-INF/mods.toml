@@ -1,0 +1,30 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="GPL-3.0-only"
+
+[[mods]]
+modId="codpattern_snd"
+version="${mod_version}"
+displayName="COD Pattern Search and Destroy"
+description='''Search and Destroy rooms for COD Pattern.'''
+
+[[dependencies.codpattern_snd]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.0,48)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.codpattern_snd]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.codpattern_snd]]
+modId="codpattern"
+mandatory=true
+versionRange="[${codpattern_version}]"
+ordering="AFTER"
+side="BOTH"

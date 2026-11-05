@@ -1,0 +1,198 @@
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+import zipfile
+from pathlib import Path
+
+project = Path(__file__).resolve().parents[1]
+smoke = project / "build/production-smoke"
+baseline = project.parent / "codPattern/build/zombies-compat-audit/runtime-plain"
+parser = argparse.ArgumentParser(description="Run the pinned S&D release in the real Forge SRG server runtime.")
+parser.add_argument("run_id", help="Unique run directory suffix. Existing runs are never overwritten.")
+parser.add_argument("expected_sha256", help="SHA-256 of the final release JAR.")
+parser.add_argument("--addon", type=Path, default=project / "build/libs/codpattern-snd-0.4.1.jar")
+parser.add_argument("--addon-version", default="0.4.1", help="Expected S&D version in the release metadata")
+parser.add_argument("--with-zombies", type=Path, nargs="?",
+                    const=project.parent / "zombies-addon/build/libs/codpattern-zombies-0.2.7b.jar",
+                    help="Also load this CDPZ release in the isolated server.")
+parser.add_argument("--expected-tests", type=int, help="Expected registered tests; defaults to the release version or current source annotations.")
+parser.add_argument("--world-from", type=Path,
+                    help="Copy a stopped world from this smoke directory into the new isolated runtime.")
+parser.add_argument("--timeout", type=int, default=600)
+parser.add_argument("--prepare-only", action="store_true", help="Prepare the isolated runtime without starting Java.")
+args = parser.parse_args()
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.run_id):
+    parser.error("run_id must use only letters, numbers, underscores and dashes")
+if not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_sha256):
+    parser.error("expected_sha256 must contain exactly 64 hexadecimal digits")
+addon = args.addon.resolve()
+expected = args.expected_sha256.lower()
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+assert sha256(addon) == expected, "Release jar mismatch"
+sources = project / "src/main/java/com/cdp/codpattern/snd/gametest"
+release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11}
+source_test_count = sum(len(re.findall(r"@GameTest\s*\(", source.read_text(encoding="utf-8")))
+                        for source in sources.glob("*GameTests.java"))
+test_count = args.expected_tests if args.expected_tests is not None else release_test_counts.get(args.addon_version, source_test_count)
+assert test_count >= 2, "Run at least the room and deployment test suites"
+if args.addon_version in release_test_counts:
+    assert test_count == release_test_counts[args.addon_version], "Test count does not match the selected release"
+assert args.timeout > 0, "Timeout must be positive"
+target = smoke / f"run-{args.run_id}"
+world_source = args.world_from.resolve() if args.world_from else None
+if world_source:
+    assert world_source.is_relative_to(smoke.resolve()), "Only an isolated production smoke world may be reused"
+    assert world_source.name == "world" and world_source.parent.name.startswith("run-"), "Expected an existing run's world"
+    assert world_source.is_dir() and (world_source / "level.dat").is_file(), "Source world is not complete"
+
+def windows_path(path):
+    if path.startswith("/mnt/e/"):
+        return "E:/" + path[len("/mnt/e/"):]
+    if re.match(r"^[A-Za-z]:[/\\]", path):
+        return path
+    raise ValueError(path)
+
+legacy = [windows_path(line) for line in (baseline / "legacy-classpath.txt").read_text().splitlines() if line]
+assert all(Path(path).is_file() for path in legacy)
+core_mods = list((baseline / "mods").glob("*.jar"))
+assert len(core_mods) == 2, "Baseline must contain only CodPattern and TaCZ"
+mods = core_mods + [baseline / "gametest-mods/refit-production-test-bootstrap.jar", addon]
+if args.with_zombies:
+    mods.append(args.with_zombies.resolve())
+assert all(origin.is_file() for origin in mods), "A required mod JAR is missing"
+mod_versions = {}
+for origin in mods:
+    with zipfile.ZipFile(origin) as jar:
+        if "META-INF/mods.toml" not in jar.namelist():
+            continue
+        metadata = tomllib.loads(jar.read("META-INF/mods.toml").decode("utf-8"))
+        for mod in metadata.get("mods", []):
+            version = mod["version"]
+            if version == "${file.jarVersion}":
+                manifest_version = re.search(r"^Implementation-Version:\s*([^\r\n]+)",
+                                             jar.read("META-INF/MANIFEST.MF").decode("utf-8"), re.MULTILINE)
+                assert manifest_version, "Missing implementation version in " + origin.name
+                version = manifest_version.group(1).strip()
+            mod_versions[mod["modId"]] = version
+assert mod_versions.get("codpattern") == "0.8.18b", mod_versions
+assert mod_versions.get("codpattern_snd") == args.addon_version, mod_versions
+assert mod_versions.get("tacz") == "1.1.8-hotfix2", mod_versions
+with zipfile.ZipFile(addon) as jar:
+    names = jar.namelist()
+    for required in ["com/cdp/codpattern/snd/gametest/SndRoomGameTests.class",
+                     "com/cdp/codpattern/snd/gametest/SndDeploymentGameTests.class",
+                     "data/codpattern_snd/structures/empty.nbt", "codpattern_snd.mixins.json"]:
+        assert required in names, "Missing packaged resource: " + required
+    if args.addon_version in {"0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1"}:
+        assert "com/cdp/codpattern/snd/gametest/SndBombGameTests.class" in names, "Bomb integration tests were not packaged"
+    if args.addon_version in {"0.4.0", "0.4.1"}:
+        for required in ["com/cdp/codpattern/snd/c4/SndC4Content.class",
+                         "com/cdp/codpattern/snd/c4/SndC4Item.class",
+                         "com/cdp/codpattern/snd/c4/SndC4Entity.class",
+                         "com/cdp/codpattern/snd/client/SndBombFirstPerson.class",
+                         "com/cdp/codpattern/snd/client/SndBombFirstPersonPose.class",
+                         "com/cdp/codpattern/snd/client/render/SndC4Model.class",
+                         "com/cdp/codpattern/snd/client/render/SndC4Renderer.class",
+                         "com/cdp/codpattern/snd/client/render/SndC4ItemRenderer.class",
+                         "com/cdp/codpattern/snd/client/render/SndC4WorldRenderer.class",
+                         "assets/codpattern_snd/models/c4/aegis.json",
+                         "assets/codpattern_snd/models/item/c4.json",
+                         "assets/codpattern_snd/textures/item/aegis_0.png",
+                         "assets/codpattern_snd/textures/item/aegis_1.png"]:
+            assert required in names and jar.getinfo(required).file_size > 0, "Missing C4 release resource: " + required
+        model = json.loads(jar.read("assets/codpattern_snd/models/c4/aegis.json"))
+        assert model["fps"] == 200 and model["frameCount"] == 981 and len(model["bones"]) == 41, "Incomplete AEGIS animation bake"
+        views = [bone for bone in model["bones"] if bone["name"] == "idle_view"]
+        assert len(views) == 1 and not views[0]["faces"], "Missing or visible C4 positioning group"
+        assert model["stats"]["cubes"] == 332 and model["stats"]["meshes"] == 24 and model["stats"]["quads"] == 3522, "Incomplete AEGIS geometry bake"
+        item = json.loads(jar.read("assets/codpattern_snd/models/item/c4.json"))
+        assert item["parent"] == "builtin/entity", "C4 item does not use its custom renderer"
+        for index in range(2):
+            texture = jar.read(f"assets/codpattern_snd/textures/item/aegis_{index}.png")
+            assert texture.startswith(b"\x89PNG\r\n\x1a\n"), "Invalid AEGIS texture PNG"
+    manifest = jar.read("META-INF/MANIFEST.MF").decode("utf-8")
+    assert "MixinConfigs: codpattern_snd.mixins.json" in manifest, "Refit guard mixin is not registered"
+    if args.addon_version == "0.4.1":
+        config = json.loads(jar.read("codpattern_snd.mixins.json"))
+        refmap = json.loads(jar.read(config["refmap"]))
+        for mixin in ["SndBombMovementMixin", "SndBombEntityMovementMixin", "SndBombClientMovementMixin"]:
+            assert mixin in config["mixins"] + config["client"], "Missing movement guard: " + mixin
+            key = "com/cdp/codpattern/snd/mixin/" + mixin
+            assert refmap["mappings"].get(key), "Missing production mappings: " + mixin
+smoke.mkdir(parents=True, exist_ok=True)
+target.mkdir()
+if world_source:
+    shutil.copytree(world_source, target / "world", ignore=shutil.ignore_patterns("session.lock"))
+legacy_file = target / "legacy-classpath.txt"
+legacy_file.write_text("\n".join(legacy) + "\n", encoding="utf-8")
+runtime_mods = target / "mods"
+runtime_mods.mkdir()
+mod_hashes = {}
+for origin in mods:
+    destination = shutil.copy2(origin, runtime_mods / origin.name)
+    mod_hashes[origin.name] = sha256(Path(destination))
+command = json.loads((baseline / "gametest/command.json").read_text(encoding="utf-8"))
+command[0] = r"C:\Program Files\Java\jdk-17\bin\java.exe"
+for index, value in enumerate(command[1:], 1):
+    if value.startswith("-Dforge.enabledGameTestNamespaces="):
+        command[index] = "-Dforge.enabledGameTestNamespaces=codpattern_snd"
+    elif value.startswith("-DlegacyClassPath.file="):
+        command[index] = "-DlegacyClassPath.file=" + str(legacy_file)
+    elif value.startswith("-DlibraryDirectory="):
+        command[index] = "-DlibraryDirectory=" + str(baseline / "libraries")
+    elif command[index-1] in ["-p", "-cp"]:
+        command[index] = ";".join(windows_path(path) for path in value.split(":"))
+    elif command[index-1] == "--gameDir":
+        command[index] = str(target)
+command[1:1] = ["--add-modules=jdk.random"]
+(target / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+(target / "server.properties").write_text(
+    "server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nlevel-name=world\nsnooper-enabled=false\n",
+    encoding="utf-8")
+(target / "command.json").write_text(json.dumps(command, indent=2), encoding="utf-8")
+(target / "mods.sha256.json").write_text(json.dumps(mod_hashes, indent=2, ensure_ascii=False), encoding="utf-8")
+(target / "versions.json").write_text(json.dumps(mod_versions, indent=2), encoding="utf-8")
+if args.prepare_only:
+    print("Prepared:", target)
+    print("Expected tests:", test_count)
+    sys.exit(0)
+console = target / "console.log"
+started = time.monotonic()
+timed_out = False
+with console.open("wb") as output:
+    try:
+        result = subprocess.run(command, cwd=target, stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
+        exit_code = result.returncode
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        exit_code = None
+log = console.read_text(encoding="utf-8",errors="replace")
+completed = re.findall(r"(\d+) GAME TESTS COMPLETE", log)
+passed = re.findall(r"All (\d+) required tests passed", log)
+success = (not timed_out and exit_code == 0
+           and completed == [str(test_count)] and passed == [str(test_count)])
+summary = {"success": success, "exitCode": exit_code, "timedOut": timed_out,
+           "elapsedSeconds": round(time.monotonic() - started, 2), "expectedTests": test_count,
+           "completedTests": completed, "passedRequiredTests": passed,
+           "addonSha256": expected, "mods": mod_versions, "console": str(console)}
+summary["worldSource"] = str(world_source) if world_source else None
+(target / "result.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+print("Java exit =", exit_code, "timeout =", timed_out)
+for line in log.splitlines():
+    if "GameTest" in line or "test" in line.lower() and ("passed" in line.lower() or "failed" in line.lower()):
+        print(line.encode("ascii", errors="replace").decode())
+print("Output:", console)
+print("Result:", json.dumps(summary, ensure_ascii=True))
+if not success:
+    print(log[-6000:].encode("ascii", errors="replace").decode())
+    sys.exit(1)
