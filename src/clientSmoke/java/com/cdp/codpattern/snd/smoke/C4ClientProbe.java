@@ -101,6 +101,9 @@ public final class C4ClientProbe {
     private static ItemStack previewOriginal;
     private static int previewSelected;
     private static boolean plantMiddleCaptured, plantLateCaptured, cancelExitCaptured, defuseMiddleCaptured;
+    private record View(float yaw, float pitch) { }
+    private static View beforePlantCompletion, beforeDefuseCompletion;
+    private static int plantViewChecks, defuseViewChecks, defusePresentationChecks;
     private static final List<String> peerDiagnostics = new CopyOnWriteArrayList<>();
     private enum Phase {
         TITLE, WORLD, FIXTURE, PREVIEW_HELD, PREVIEW_GUI, PREVIEW_RESTORE, GROUND_LOOK, SELECT, JOIN, CHECK_JOIN, TEAM, CHECK_TEAM, OPPONENT, READY,
@@ -305,6 +308,8 @@ public final class C4ClientProbe {
                     }
                     if (!plantLateCaptured && value("action").equals("PLANT") && number("actionProgress") >= 80) {
                         requirePose("PLANT");
+                        beforePlantCompletion = captureView(mc);
+                        evidence.put("plantViewBeforeCompletion", beforePlantCompletion);
                         screenshot(mc, "plant-late");
                         plantLateCaptured = true;
                     }
@@ -313,15 +318,19 @@ public final class C4ClientProbe {
                     hold(false);
                     save("clientNetworkPlantedA");
                     require(value("bombSite").equals("A") && number("fuseRemaining") > 0, "A plant missing fuse");
-                    teleport(mc, 6.5, 80, 7.5, 180, 58);
+                    requireViewUnchanged(mc, beforePlantCompletion, "plant completion");
                     advance(Phase.PLANTED);
                 }
                 case PLANTED -> {
-                    if (!worked() || phaseTicks < 12) return;
+                    requireViewUnchanged(mc, beforePlantCompletion, "plant completed tick " + phaseTicks);
+                    plantViewChecks++;
+                    if (phaseTicks < 12) return;
+                    evidence.put("plantViewAfterCompletion", Map.of("before", beforePlantCompletion,
+                            "after", captureView(mc), "checkedClientTicks", plantViewChecks, "testTeleportAfterCompletion", false));
                     requireMovementUnlocked(mc, "plantCompleted");
                     requireNoNativeC4(mc);
                     require(SndBombFirstPerson.currentPose(0).visibility() == 0, "Successful plant did not restore the ordinary hand");
-                    screenshot(mc, "planted-a");
+                    screenshot(mc, "plant-completed-unchanged-view");
                     serverWork(mc, () -> killClient(mc.getSingleplayerServer(), mc.player.getUUID()));
                     advance(Phase.KILL_ATTACKER);
                 }
@@ -385,22 +394,27 @@ public final class C4ClientProbe {
                     advance(Phase.DEFUSE);
                 }
                 case DEFUSE -> {
+                    requireNoDefuseAnimation(mc);
                     if (!value("action").equals("DEFUSE") || number("actionProgress") < 20) return;
                     require(value("interacting").equals("true") && number("actionProgress") < number("actionTotal"), "Missing defuse progress");
                     requireMovementLocked(mc, "defuseActive");
-                    requirePose("DEFUSE");
                     save("clientNetworkDefuseProgress");
                     screenshot(mc, "defuse-progress");
                     advance(Phase.DEFUSED);
                 }
                 case DEFUSED -> {
+                    requireNoDefuseAnimation(mc);
                     if (!defuseMiddleCaptured && value("action").equals("DEFUSE") && number("actionProgress") >= 60) {
-                        requirePose("DEFUSE");
                         screenshot(mc, "defuse-middle");
                         defuseMiddleCaptured = true;
                     }
+                    if (beforeDefuseCompletion == null && value("action").equals("DEFUSE") && number("actionProgress") >= 80) {
+                        beforeDefuseCompletion = captureView(mc);
+                        evidence.put("defuseViewBeforeCompletion", beforeDefuseCompletion);
+                    }
                     if (!value("roundReason").equals("defused")) return;
-                    require(defuseMiddleCaptured, "Defuse finished without a middle animation sample");
+                    require(defuseMiddleCaptured, "Defuse finished without a middle HUD sample");
+                    requireViewUnchanged(mc, beforeDefuseCompletion, "defuse completion");
                     hold(false);
                     require(snapshot().phaseKey().equals("ROUND_END") && number("redScore") == 0 && number("blueScore") == 1,
                             "Defuse did not award blue exactly one round: " + snapshot());
@@ -408,7 +422,13 @@ public final class C4ClientProbe {
                     advance(Phase.DEFUSE_RESULT);
                 }
                 case DEFUSE_RESULT -> {
-                    if (phaseTicks < 6) return;
+                    requireNoDefuseAnimation(mc);
+                    requireViewUnchanged(mc, beforeDefuseCompletion, "defuse completed tick " + phaseTicks);
+                    defuseViewChecks++;
+                    if (phaseTicks < 12) return;
+                    evidence.put("defuseViewAfterCompletion", Map.of("before", beforeDefuseCompletion,
+                            "after", captureView(mc), "checkedClientTicks", defuseViewChecks, "testTeleportAfterCompletion", false));
+                    evidence.put("defusePresentationChecks", defusePresentationChecks);
                     requireMovementUnlocked(mc, "defuseCompleted");
                     require(SndBombFirstPerson.currentPose(0).visibility() == 0, "Successful defuse left the C4 hands visible");
                     screenshot(mc, "defuse-result");
@@ -547,6 +567,24 @@ public final class C4ClientProbe {
         require(pose.phase().name().equals("ACTIVE") && pose.action().name().equals(action) && pose.visibility() > 0,
                 "Missing first-person " + action + " animation: " + pose);
         evidence.put(action + "PoseAt" + number("actionProgress"), pose.toString());
+    }
+
+    private static void requireNoDefuseAnimation(Minecraft mc) {
+        require(IGun.getIGunOrNull(mc.player.getMainHandItem()) != null, "Defuse replaced the ordinary AK backpack item");
+        var pose = SndBombFirstPerson.currentPose(0);
+        require(pose.phase().name().equals("HIDDEN") && !pose.overridesHands() && pose.visibility() == 0,
+                "Defuse unexpectedly played or retained C4 hands: " + pose);
+        defusePresentationChecks++;
+    }
+
+    private static View captureView(Minecraft mc) { return new View(mc.player.getYRot(), mc.player.getXRot()); }
+
+    private static void requireViewUnchanged(Minecraft mc, View before, String stage) {
+        require(before != null, "No pre-completion view recorded for " + stage);
+        var after = captureView(mc);
+        require(Math.abs(net.minecraft.util.Mth.wrapDegrees(after.yaw() - before.yaw())) < .01f
+                        && Math.abs(after.pitch() - before.pitch()) < .01f,
+                "Completion changed the player's view at " + stage + ": before=" + before + " after=" + after);
     }
 
     private static void requireMovementLocked(Minecraft mc, String stage) {

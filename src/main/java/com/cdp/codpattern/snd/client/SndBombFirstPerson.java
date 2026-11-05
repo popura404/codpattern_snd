@@ -22,8 +22,6 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class SndBombFirstPerson {
     private static final float USE_SECONDS = 4.9f;
-    private static final float DEFUSE_FROM = 2.0f;
-    private static final float DEFUSE_TO = 4.3f;
     private static final int MAX_EXTRAPOLATION_TICKS = 10;
     private static final int DRAW_TICKS = 3;
     private static final int CANCEL_TICKS = 4;
@@ -113,7 +111,7 @@ public final class SndBombFirstPerson {
             if (phase == Phase.ACTIVE) withdraw(completed(snapshot));
         } else if (!incoming.equals(blockedOperation)) {
             if (phase == Phase.HIDDEN) {
-                begin(incoming, mc.player.getInventory().selected, animationTime(incomingAction, progress, total));
+                begin(incoming, mc.player.getInventory().selected, animationTime(progress, total));
             } else if (phase == Phase.ACTIVE && !incoming.equals(operation)) {
                 // Finish withdrawing the old pose before showing a newly started operation.
                 // Its next snapshot still carries the new server start, so it cannot be lost.
@@ -131,7 +129,7 @@ public final class SndBombFirstPerson {
         if (phase == Phase.ACTIVE && operation != null && operation.equals(incoming)
                 && !operation.equals(blockedOperation) && usableContext && !changedSlot) {
             float elapsed = Math.min(MAX_EXTRAPOLATION_TICKS, Math.max(0, clientTick - snapshotReceivedTick));
-            float sampled = animationTime(operation.action(), progress + elapsed, total);
+            float sampled = animationTime(progress + elapsed, total);
             // Packet timing corrections within one operation must not rewind the authored clip.
             seconds = Math.max(seconds, sampled);
             visibility = Math.min(1, visibility + 1f / DRAW_TICKS);
@@ -154,7 +152,7 @@ public final class SndBombFirstPerson {
         matrices.pushPose();
         try {
             SndC4Renderer.renderFirstPerson(matrices, event.getMultiBufferSource(), event.getPackedLight(),
-                    pose.animationSeconds(), pose.visibility(), pose.defusing());
+                    pose.animationSeconds(), pose.visibility());
         } finally { matrices.popPose(); }
     }
 
@@ -186,8 +184,7 @@ public final class SndBombFirstPerson {
         // Cancellation keeps the exact interrupted pose; success finishes the authored
         // placement/hand release while lowering it out of view.
         if (phase == Phase.COMPLETING) {
-            float finish = operation.action() == Action.PLANT ? USE_SECONDS : DEFUSE_TO;
-            seconds = Mth.lerp(smooth, exitSeconds, finish);
+            seconds = Mth.lerp(smooth, exitSeconds, USE_SECONDS);
         }
         if (exitTicks >= duration) {
             phase = Phase.HIDDEN;
@@ -197,23 +194,18 @@ public final class SndBombFirstPerson {
     }
 
     private static boolean completed(ModeRuntimeStateSnapshot snapshot) {
-        if (operation == null) return false;
-        return operation.action() == Action.PLANT ? value(snapshot, "bombState").equals("PLANTED")
-                : value(snapshot, "roundReason").equals("defused");
+        return operation != null && value(snapshot, "bombState").equals("PLANTED");
     }
 
     private static Action action(ModeRuntimeStateSnapshot snapshot) {
         if (!snapshot.phaseKey().equals("PLAYING") || !value(snapshot, "interacting").equals("true")) return Action.NONE;
-        return switch (value(snapshot, "action")) {
-            case "PLANT" -> Action.PLANT;
-            case "DEFUSE" -> Action.DEFUSE;
-            default -> Action.NONE;
-        };
+        // Defusing retains the normal held item; only planting replaces the hand render.
+        return value(snapshot, "action").equals("PLANT") ? Action.PLANT : Action.NONE;
     }
 
-    private static float animationTime(Action action, float progress, int total) {
+    private static float animationTime(float progress, int total) {
         float ratio = Mth.clamp(progress / Math.max(1, total), 0, 1);
-        return action == Action.DEFUSE ? Mth.lerp(ratio, DEFUSE_FROM, DEFUSE_TO) : ratio * USE_SECONDS;
+        return ratio * USE_SECONDS;
     }
 
     private static Session readSession(ModeRuntimeStateSnapshot snapshot) {

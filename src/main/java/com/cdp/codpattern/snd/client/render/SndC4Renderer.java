@@ -41,7 +41,7 @@ public final class SndC4Renderer {
     }
 
     public static void renderFirstPerson(PoseStack pose, MultiBufferSource buffers, int packedLight,
-                                         float animationSeconds, float visibility, boolean defusing) {
+                                         float animationSeconds, float visibility) {
         if (visibility <= 0) return;
         pose.pushPose();
         float exit = 1 - Mth.clamp(visibility, 0, 1);
