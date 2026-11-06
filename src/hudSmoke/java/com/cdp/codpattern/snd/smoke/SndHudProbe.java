@@ -275,7 +275,11 @@ public final class SndHudProbe {
                             || SndSpectatorClient.controlled()) return;
                     check(value("role").equals("defend"), "Expected to observe the planted bomb as a living defender");
                     server(mc, () -> {
+                        // This deployed arena has one spawn per team. Give each waiting player
+                        // a separate, safe position before holding the five-second plant.
                         move(real(mc), 6.5, 6.5, 0);
+                        move(peers.get(0), 10.5, 8.5, 0);
+                        move(peers.get(2), 6.5, 8.5, 0);
                         beginPlant(peers.get(1));
                     });
                     next(Phase.PLANTING);
@@ -482,7 +486,7 @@ public final class SndHudProbe {
         plantInput(SndBomb.Input.RELEASE);
         move(attacker, 9.5, 9.5, 0);
         plantInput(SndBomb.Input.PRESS);
-        check(room().isBombInteracting(attacker.getUUID()), "The synthetic attacker could not start planting at A");
+        check(room().isBombInteracting(attacker.getUUID()), "The synthetic attacker could not start planting at B");
     }
 
     private static void plantInput(SndBomb.Input input) {
@@ -531,7 +535,8 @@ public final class SndHudProbe {
         check(value("team").equals(OWN_TEAM), "Wrong viewer faction at " + key);
         check(value(OWN_TEAM + "Total").equals("2") && value(ENEMY_TEAM + "Total").equals("2"), "Round slots changed at " + key);
         check(value(OWN_TEAM + "Alive").equals(String.valueOf(ownAlive)) && value(ENEMY_TEAM + "Alive").equals(String.valueOf(enemyAlive)),
-                "Unexpected remaining players at " + key);
+                "Unexpected remaining players at " + key + ": own=" + value(OWN_TEAM + "Alive")
+                        + ", enemy=" + value(ENEMY_TEAM + "Alive") + ", feed=" + SndKillFeedHud.entries(snapshot()));
         evidence.put(key, Map.of("viewerFaction", OWN_TEAM, "ownAlive", ownAlive, "enemyAlive", enemyAlive, "slotsPerTeam", 2));
     }
     private static void setScale(Minecraft mc, int scale) { mc.options.guiScale().set(scale); mc.resizeDisplay(); }

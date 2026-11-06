@@ -1,6 +1,6 @@
 # CodPattern 爆破附属
 
-当前版本 **0.6.1b** 提供爆破模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
+当前版本 **0.6.2b** 提供爆破模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
 
 ## 试玩
 
@@ -49,9 +49,15 @@
 .\gradlew.bat runGameTestServer
 ```
 
-发行文件为 `build/libs/codpattern-snd-0.6.1b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
+发行文件为 `build/libs/codpattern-snd-0.6.2b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
 
 C4 专项 GameTest 可使用 `-I scripts/c4-check.init.gradle`，其测试世界与历史验收隔离。正式包验证脚本为 `scripts/run-production-smoke.py`，会核验版本、SHA256、资源及测试数量。实机探针保存在 `src/clientSmoke`，通过 `scripts/c4-smoke.init.gradle` 单独加载，不会打入发行包；准备脚本只复制已有、已关闭且通过部署仪配置的测试世界，不使用命令行部署地图。
+
+## 0.6.2b 队员和 C4 图标（2026-11-06）
+
+队员图标简化为头和双肩组成的对称半身剪影。中央的 C4 只显示「C4」字样，安装后字标变为橙色。比分栏标题为「胜局」，行动时只标「进攻方」或「防守方」。回合计时、安装后的引信倒计时和击杀播报照常显示。
+
+中文实机截图在 `build/hud-copy-062b-red/` 与 `build/hud-copy-062b-blue/`。在 1280 × 720、GUI 缩放 2 下，爆破与僵尸模式的枪卡都是 384 × 100 像素，枪卡对照图保存在蓝方目录的 `hud-card-comparison.png`。小窗口下两者采用不同的最小宽度。正式包通过全部 14 项服务端 GameTest，记录在 `build/production-smoke/run-mini-062b-copy/result.json`。
 
 ## 0.6.1b 存活队员（2026-11-06）
 

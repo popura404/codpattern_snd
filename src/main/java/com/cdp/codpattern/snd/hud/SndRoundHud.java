@@ -82,15 +82,14 @@ public final class SndRoundHud {
         int rowWidth = Math.max(54, Math.min(120, width / 2 - 12));
         int rowHeight = compact ? 15 : 18;
         int goal = Math.max(1, SndBombClientInput.number(state, "roundsToWin", 6));
-        gui.drawString(font, Component.translatable("hud.codpattern_snd.round_wins", goal),
+        gui.drawString(font, Component.translatable("hud.codpattern_snd.round_wins"),
                 x, y - font.lineHeight - 3, SndTheme.LIGHT, true);
         renderScoreRow(gui, font, state, x, y, rowWidth, rowHeight, "red", goal, RED);
         renderScoreRow(gui, font, state, x, y + rowHeight + 3, rowWidth, rowHeight, "blue", goal, BLUE);
 
         int infoWidth = Math.max(rowWidth, Math.min(178, width / 2 - 18));
         y += 2 * rowHeight + 7;
-        String bombState = value(state, "bombState", "INACTIVE");
-        boolean planted = "PLANTED".equals(bombState);
+        boolean planted = "PLANTED".equals(value(state, "bombState", "INACTIVE"));
         int ticks = planted ? SndBombClientInput.number(state, "fuseRemaining", state.remainingTimeTicks()) : state.remainingTimeTicks();
         int seconds = (Math.max(0, ticks) + 19) / 20;
         String timer = String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
@@ -103,7 +102,7 @@ public final class SndRoundHud {
         y += font.lineHeight + 3;
 
         if ("PLAYING".equals(state.phaseKey())) {
-            y = drawLines(gui, font, bombStatus(state, bombState), x, y, infoWidth, SndTheme.ACCENT);
+            y = drawLines(gui, font, teamRole(state), x, y, infoWidth, SndTheme.ACCENT);
         } else if ("ROUND_END".equals(state.phaseKey()) || "ENDED".equals(state.phaseKey())) {
             String winner = value(state, "roundWinner", "");
             if ("red".equals(winner) || "blue".equals(winner)) {
@@ -147,9 +146,8 @@ public final class SndRoundHud {
         String team = value(state, "team", "");
         if (!"red".equals(team) && !"blue".equals(team)) return;
         int accent = "red".equals(team) ? RED : BLUE;
-        Component role = Component.translatable("hud.codpattern_snd." + value(state, "role", "attack"));
         String label = Component.translatable("hud.codpattern_snd.team_role",
-                Component.translatable("team.codpattern_snd." + team), role).getString();
+                Component.translatable("team.codpattern_snd." + team), teamRole(state)).getString();
         if (subject == mc.player) {
             TdmHudOverlay.INSTANCE.renderSharedPlayerStatusHud(gui, mc.font, width, height, label, accent);
         } else {
@@ -169,14 +167,8 @@ public final class SndRoundHud {
         }
     }
 
-    private static Component bombStatus(ModeRuntimeStateSnapshot snapshot, String state) {
-        if ("CARRIED".equals(state)) {
-            return "true".equals(value(snapshot, "bombCarrying", "false"))
-                    ? Component.translatable("hud.codpattern_snd.bomb.carrying")
-                    : Component.translatable("hud.codpattern_snd.bomb.carrier", value(snapshot, "bombCarrierName", ""));
-        }
-        return Component.translatable("hud.codpattern_snd.bomb." + state.toLowerCase(Locale.ROOT),
-                value(snapshot, "bombSite", ""));
+    private static Component teamRole(ModeRuntimeStateSnapshot state) {
+        return Component.translatable("hud.codpattern_snd." + value(state, "role", "attack"));
     }
 
     private static void renderInteraction(GuiGraphics gui, Minecraft minecraft, int width, int height,

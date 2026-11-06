@@ -16,8 +16,8 @@ baseline = project.parent / "codPattern/build/zombies-compat-audit/runtime-plain
 parser = argparse.ArgumentParser(description="Run the pinned S&D release in the real Forge SRG server runtime.")
 parser.add_argument("run_id", help="Unique run directory suffix. Existing runs are never overwritten.")
 parser.add_argument("expected_sha256", help="SHA-256 of the final release JAR.")
-parser.add_argument("--addon", type=Path, default=project / "build/libs/codpattern-snd-0.6.1b.jar")
-parser.add_argument("--addon-version", default="0.6.1b", help="Expected S&D version in the release metadata")
+parser.add_argument("--addon", type=Path, default=project / "build/libs/codpattern-snd-0.6.2b.jar")
+parser.add_argument("--addon-version", default="0.6.2b", help="Expected S&D version in the release metadata")
 parser.add_argument("--with-zombies", type=Path, nargs="?",
                     const=project.parent / "zombies-addon/build/libs/codpattern-zombies-0.2.7b.jar",
                     help="Also load this CDPZ release in the isolated server.")
@@ -40,7 +40,7 @@ def sha256(path):
 
 assert sha256(addon) == expected, "Release jar mismatch"
 sources = project / "src/main/java/com/cdp/codpattern/snd/gametest"
-release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14}
+release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14}
 source_test_count = sum(len(re.findall(r"@GameTest\s*\(", source.read_text(encoding="utf-8")))
                         for source in sources.glob("*GameTests.java"))
 test_count = args.expected_tests if args.expected_tests is not None else release_test_counts.get(args.addon_version, source_test_count)
@@ -89,16 +89,16 @@ assert mod_versions.get("codpattern_snd") == args.addon_version, mod_versions
 assert mod_versions.get("tacz") == "1.1.8-hotfix2", mod_versions
 with zipfile.ZipFile(addon) as jar:
     names = jar.namelist()
-    if args.addon_version == "0.6.1b":
+    if args.addon_version in {"0.6.1b", "0.6.2b"}:
         assert "com/cdp/codpattern/snd/hud/SndSurvivorHud.class" in names
         assert jar.read("assets/codpattern_snd/textures/gui/survivors.png").startswith(b"\x89PNG\r\n\x1a\n")
     for required in ["com/cdp/codpattern/snd/gametest/SndRoomGameTests.class",
                      "com/cdp/codpattern/snd/gametest/SndDeploymentGameTests.class",
                      "data/codpattern_snd/structures/empty.nbt", "codpattern_snd.mixins.json"]:
         assert required in names, "Missing packaged resource: " + required
-    if args.addon_version in {"0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b"}:
+    if args.addon_version in {"0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b", "0.6.2b"}:
         assert "com/cdp/codpattern/snd/gametest/SndBombGameTests.class" in names, "Bomb integration tests were not packaged"
-    if args.addon_version in {"0.4.0", "0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b"}:
+    if args.addon_version in {"0.4.0", "0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b", "0.6.2b"}:
         for required in ["com/cdp/codpattern/snd/c4/SndC4Content.class",
                          "com/cdp/codpattern/snd/c4/SndC4Item.class",
                          "com/cdp/codpattern/snd/c4/SndC4Entity.class",
@@ -125,14 +125,14 @@ with zipfile.ZipFile(addon) as jar:
             assert texture.startswith(b"\x89PNG\r\n\x1a\n"), "Invalid AEGIS texture PNG"
     manifest = jar.read("META-INF/MANIFEST.MF").decode("utf-8")
     assert "MixinConfigs: codpattern_snd.mixins.json" in manifest, "Refit guard mixin is not registered"
-    if args.addon_version in {"0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b"}:
+    if args.addon_version in {"0.4.1", "0.5.0", "0.6.0", "0.6.0b", "0.6.1b", "0.6.2b"}:
         config = json.loads(jar.read("codpattern_snd.mixins.json"))
         refmap = json.loads(jar.read(config["refmap"]))
         for mixin in ["SndBombMovementMixin", "SndBombEntityMovementMixin", "SndBombClientMovementMixin"]:
             assert mixin in config["mixins"] + config["client"], "Missing movement guard: " + mixin
             key = "com/cdp/codpattern/snd/mixin/" + mixin
             assert refmap["mappings"].get(key), "Missing production mappings: " + mixin
-        if args.addon_version in {"0.5.0", "0.6.0", "0.6.0b", "0.6.1b"}:
+        if args.addon_version in {"0.5.0", "0.6.0", "0.6.0b", "0.6.1b", "0.6.2b"}:
             for mixin in ["SndSpectatorServerMixin", "SndSpectatorMouseMixin", "SndSpectatorRenderMixin", "SndSpectatorGuiMixin", "SndSpectatorToastMixin"]:
                 assert mixin in config["mixins"] + config["client"], "Missing spectator guard: " + mixin
                 assert refmap["mappings"].get("com/cdp/codpattern/snd/mixin/" + mixin), "Missing spectator mappings: " + mixin
