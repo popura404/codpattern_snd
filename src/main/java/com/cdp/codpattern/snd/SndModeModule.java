@@ -42,7 +42,8 @@ enum SndModeModule implements ModeModule {
                         ModeCapability.MODE_SPECIFIC_MAP_FEATURES),
                 Optional.of(SndRuntimeProvider.INSTANCE), Optional.of(SndMapStorage.INSTANCE),
                 Optional.of(ModeEndTeleportSupport.schema()),
-                Optional.of(new ClientModePresentation((ResourceLocation) null, 0, 0, SndTheme.ACCENT,
+                Optional.of(new ClientModePresentation(ResourceLocation.fromNamespaceAndPath(SndAddon.MOD_ID,
+                        "textures/gui/modes/search_and_destroy_preview.png"), 800, 600, SndTheme.ACCENT,
                         "mode.codpattern_snd.description", ""))));
     }
 }

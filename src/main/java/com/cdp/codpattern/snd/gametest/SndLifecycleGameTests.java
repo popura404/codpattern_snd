@@ -355,8 +355,8 @@ public final class SndLifecycleGameTests {
         final List<ServerPlayer> players;
         final BlockPos home, attack, defend, exit;
         UUID firstGeneration;
-        int observedRound, warmupRound, stage;
-        long warmupStarted;
+        int observedRound, warmupRound, resultRound, stage;
+        long warmupStarted, resultDeadline;
         boolean closed, endedObserved, timeoutObserved;
 
         Run(GameTestHelper helper) throws Exception {
@@ -456,7 +456,7 @@ public final class SndLifecycleGameTests {
         /** Apply supported server settings only while taking a match snapshot, then restore them. */
         void fastStart() {
             SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2,
-                    "ROUND_RESULT", 1, "MATCH_RESULT", 1, "WINS", 6), map::startGame);
+                    "ROUND_RESULT", 3, "MATCH_RESULT", 1, "WINS", 6), map::startGame);
         }
 
         void tick() {
@@ -483,6 +483,14 @@ public final class SndLifecycleGameTests {
             String phase = phase();
             int round = integer("round");
             if (phase.equals("WARMUP") && round != warmupRound) {
+                if (round > 1) {
+                    // GameTest may sample just before the room's end-of-tick transition.
+                    long elapsed = helper.getTick() - resultDeadline;
+                    helper.assertTrue(resultRound == round - 1 && elapsed >= 0 && elapsed <= 1,
+                            "Next preparation must start when the previous summary expires, in round " + round);
+                    helper.assertTrue(text("roundWinner").isEmpty() && text("switchSidesNextRound").equals("false"),
+                            "The round result must clear when the next preparation starts");
+                }
                 warmupRound = round;
                 warmupStarted = helper.getTick();
                 helper.assertTrue(!map.isDeploymentEditable(), "Deployment must be locked through the match");
@@ -536,12 +544,28 @@ public final class SndLifecycleGameTests {
                 observedRound = round;
             }
             if (phase.equals("ROUND_END")) {
+                var losingView = snapshot(blue).playerValues();
+                helper.assertTrue(text("team").equals("red") && losingView.get("team").value().equals("blue")
+                                && text("roundWinner").equals("red") && losingView.get("roundWinner").value().equals("red"),
+                        "Living winners and eliminated opponents need their own result for the same round");
+                helper.assertTrue(text("switchSidesNextRound").equals(Boolean.toString(round == 3)),
+                        "Only the third summary should announce a side switch in this six-win match");
+                int ticksLeft = snapshot(red).remainingTimeTicks();
+                if (resultRound != round) {
+                    helper.assertTrue(ticksLeft >= 59 && ticksLeft <= 60, "Summary must open with three seconds left");
+                    resultRound = round;
+                    resultDeadline = helper.getTick() + ticksLeft;
+                }
+                helper.assertTrue(helper.getTick() + ticksLeft == resultDeadline,
+                        "The summary countdown must follow one server deadline");
                 helper.assertTrue(integer("redScore") == observedRound && integer("blueScore") == 0,
                         "Round result must settle exactly once");
             }
             if (phase.equals("ENDED")) {
                 helper.assertTrue(observedRound == 6 && integer("redScore") == 6 && integer("blueScore") == 0,
                         "Six wins must finish the match");
+                helper.assertTrue(resultRound == 5 && text("switchSidesNextRound").equals("false"),
+                        "A decisive sixth round must show the final result with no next-round notice");
                 endedObserved = true;
                 stage = 1;
             }

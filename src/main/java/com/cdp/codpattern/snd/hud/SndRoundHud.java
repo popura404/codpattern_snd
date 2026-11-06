@@ -103,7 +103,7 @@ public final class SndRoundHud {
 
         if ("PLAYING".equals(state.phaseKey())) {
             y = drawLines(gui, font, teamRole(state), x, y, infoWidth, SndTheme.ACCENT);
-        } else if ("ROUND_END".equals(state.phaseKey()) || "ENDED".equals(state.phaseKey())) {
+        } else if ("ENDED".equals(state.phaseKey())) {
             String winner = value(state, "roundWinner", "");
             if ("red".equals(winner) || "blue".equals(winner)) {
                 y = drawLines(gui, font, Component.translatable("hud.codpattern_snd.winner",

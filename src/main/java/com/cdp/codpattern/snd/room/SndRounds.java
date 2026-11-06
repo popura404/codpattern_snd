@@ -19,6 +19,8 @@ import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
 import com.phasetranscrystal.fpsmatch.core.map.SpawnSafetyValidator;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
@@ -81,7 +83,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     private boolean currentMatch() {
         return generation != null && !map.recoveryBlocked() && map.termination().valid(roomId(), generation);
     }
-    private String attackers() { return round > 0 && (round - 1) / 3 % 2 == 1 ? "blue" : "red"; }
+    private static String attackers(int round) { return round > 0 && (round - 1) / 3 % 2 == 1 ? "blue" : "red"; }
+    private String attackers() { return attackers(round); }
     private String defenders() { return "red".equals(attackers()) ? "blue" : "red"; }
     private String team(ServerPlayer p) {
         return map.getMapTeams().getTeamByPlayer(p).map(t -> t.name).orElse("");
@@ -103,9 +106,12 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         map.syncToClient();
     }
     private void phase(Phase value, int ticks) {
+        Phase previous = phase;
         phase = value;
         deadline = ticks == 0 ? 0 : now() + ticks;
         refresh();
+        // Show and dismiss the result at its deadline instead of waiting for the periodic snapshot.
+        if (value == Phase.ROUND_END || previous == Phase.ROUND_END) members().forEach(map::syncRuntimeState);
     }
 
     void onAdmitted(ServerPlayer p) {
@@ -309,7 +315,6 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         bomb.clear();
         winner = id;
         if (id.equals("red")) redScore++; else blueScore++;
-        broadcast("message.codpattern_snd.round_won", round, side(id), redScore, blueScore);
         if (Math.max(redScore, blueScore) >= rules.roundsToWin()) finish(id);
         else phase(Phase.ROUND_END, rules.roundResultTicks());
     }
@@ -355,7 +360,15 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             ServerPlayer feedKiller = ctx.killer().filter(p -> p != victim && map.checkGameHasPlayer(p)).orElse(null);
             var feed = new SndKillFeedNetwork.Header(roomId().encode(), generation, round, victim.getUUID(),
                     team(feedKiller == null ? victim : feedKiller), team(victim));
-            SndKillFeedNetwork.broadcast(feed, victim, feedKiller, members());
+            var viewers = members();
+            SndKillFeedNetwork.broadcast(feed, victim, feedKiller, viewers);
+            for (ServerPlayer viewer : viewers) {
+                if (viewer.getUUID().equals(victim.getUUID())) continue;
+                String viewerTeam = team(viewer);
+                if (viewerTeam.isEmpty()) continue;
+                float pitch = viewerTeam.equals(feed.victimTeam()) ? 0.75F : 1.5F;
+                viewer.playNotifySound(SoundEvents.NOTE_BLOCK_HARP.get(), SoundSource.PLAYERS, 0.7F, pitch);
+            }
             spectators.beginDeath(victim, ctx.killer().filter(killer -> killer != victim)
                     .map(killer -> killer.getGameProfile().getName()).orElse(""));
             refresh();
@@ -383,6 +396,9 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         values.put("redTotal", ModePlayerValue.ofInt(redTotal));
         values.put("blueTotal", ModePlayerValue.ofInt(blueTotal));
         values.put("roundReason", ModePlayerValue.ofString(roundReason));
+        if (phase == Phase.ROUND_END) values.put("roundResultTicks", ModePlayerValue.ofInt(rules.roundResultTicks()));
+        values.put("switchSidesNextRound", ModePlayerValue.ofBoolean(phase == Phase.ROUND_END
+                && !attackers().equals(attackers(round + 1))));
         values.put("team", ModePlayerValue.ofString(team(viewer)));
         values.put("roundsToWin", ModePlayerValue.ofInt(rules == null ? 0 : rules.roundsToWin()));
         spectators.followedTeammate(viewer).ifPresent(target -> SndObservedEquipment.add(target, values));

@@ -12,6 +12,7 @@ import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndBombKeys;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
+import com.cdp.codpattern.snd.hud.SndRoundResultHud;
 import com.cdp.codpattern.snd.network.SndSpectatorNetwork.Stage;
 import com.cdp.codpattern.snd.network.SndSpectatorNetwork.State;
 import com.cdp.codpattern.snd.room.SndMap;
@@ -84,7 +85,7 @@ public final class SndSpectatorClientProbe {
     private static InputConstants.Key originalBombKey;
     private static volatile long fullBlackAt, serverFollowAt;
     private static volatile String serverError;
-    private static boolean heldCaptured, earlyCaptured, lateCaptured, blackCaptured, waitingCaptured;
+    private static boolean heldCaptured, earlyCaptured, lateCaptured, blackCaptured, waitingCaptured, resultSceneCaptured;
     private enum Phase {
         TITLE, WORLD, PREPARED, PLAYING, PICKUP_POSITION, PICKUP, PICKUP_RELEASE, PLANT_POSITION,
         PROMPT, DEATH, FOLLOW, RIGHT_CLICK, LEFT_CLICK, LOCK_INPUT, TARGET_DIED, NO_TEAM,
@@ -231,9 +232,10 @@ public final class SndSpectatorClientProbe {
                     advance(Phase.NO_TEAM);
                 }
                 case NO_TEAM -> {
-                    if (!worked() || clientState() == null || clientState().stage() != Stage.WAITING || !waitingCaptured) return;
-                    require(mc.getCameraEntity() == mc.player && SndSpectatorClient.hidesHud(), "No teammate exposed a free camera");
-                    evidence.put("noTeammates", "Opaque waiting frame; spectator remains controlled until next round");
+                    if (!worked() || clientState() == null || clientState().stage() != Stage.WAITING || !resultSceneCaptured) return;
+                    require(SndSpectatorClient.controlled() && mc.getCameraEntity() == mc.player
+                            && mc.options.getCameraType() == CameraType.FIRST_PERSON, "Round result released the spectator camera");
+                    evidence.put("noTeammates", "Spectator camera remains locked until the next round");
                     mc.setScreen(new ChatScreen("spectator menu check"));
                     advance(Phase.WAITING_MENU);
                 }
@@ -246,10 +248,10 @@ public final class SndSpectatorClientProbe {
                         for (int y = image.getHeight() - 16 * scale; y < image.getHeight() - 2 * scale; y++)
                             for (int x = 4 * scale; x < Math.min(image.getWidth(), 150 * scale); x++)
                                 if ((image.getPixelRGBA(x, y) & 0xFFFFFF) != 0) visible++;
-                        require(visible > 30, "Blackout depth hid the actual chat input text");
-                        evidence.put("menuAboveBlackout", Map.of("visibleInputPixels", visible, "draftSent", false));
+                        require(visible > 30, "Waiting camera hid the chat input text");
+                        evidence.put("menuWhileWaiting", Map.of("visibleInputPixels", visible, "draftSent", false));
                     }
-                    capture(mc, "chat-above-waiting-black");
+                    capture(mc, "chat-while-waiting");
                     mc.setScreen(null);
                     advance(Phase.NEXT_ROUND);
                 }
@@ -286,9 +288,14 @@ public final class SndSpectatorClientProbe {
                     fullBlackAt = System.nanoTime();
                     blackCaptured = true;
                 }
-            } else if (phase == Phase.NO_TEAM && state.stage() == Stage.WAITING && !waitingCaptured) {
-                requireOpaqueBlack(mc, "no-living-teammate-black", false);
-                waitingCaptured = true;
+            } else if (phase == Phase.NO_TEAM && state.stage() == Stage.WAITING && !resultSceneCaptured) {
+                if (SndRoundResultHud.visibleResult().isPresent()) {
+                    requireResultScene(mc);
+                    resultSceneCaptured = true;
+                } else if (playing() && !waitingCaptured) {
+                    requireOpaqueBlack(mc, "no-living-teammate-black", false);
+                    waitingCaptured = true;
+                }
             }
         } catch (Throwable failure) { finish(mc, failure); }
     }
@@ -451,12 +458,33 @@ public final class SndSpectatorClientProbe {
     }
     private static State clientState() throws Exception { return (State) field("state"); }
     private static long longField(String name) throws Exception { return (long) field(name); }
+    private static void requireResultScene(Minecraft mc) {
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            int sampled = 0, visible = 0, darkest = 255, lightest = 0;
+            // Exclude the end animation's colored bars and its central card from the world samples.
+            for (int y = image.getHeight() / 6; y < 5 * image.getHeight() / 6; y += 4) {
+                if (y >= image.getHeight() / 4 && y < 3 * image.getHeight() / 4) continue;
+                for (int x = 0; x < image.getWidth(); x += 4) {
+                    int rgb = image.getPixelRGBA(x, y);
+                    int brightness = Math.max(rgb & 255, Math.max((rgb >> 8) & 255, (rgb >> 16) & 255));
+                    sampled++;
+                    if (brightness >= 8) visible++;
+                    darkest = Math.min(darkest, brightness);
+                    lightest = Math.max(lightest, brightness);
+                }
+            }
+            require(visible > sampled / 8 && lightest - darkest >= 5, "Round result still obscures the world outside the card");
+            evidence.put("roundResultScene", Map.of("sampledPixels", sampled, "visiblePixels", visible,
+                    "darkest", darkest, "lightest", lightest));
+        }
+        capture(mc, "round-result-over-scene");
+    }
     private static void requireOpaqueBlack(Minecraft mc, String name, boolean keepKillerLabel) throws Exception {
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             Path output = resultPath().getParent().resolve("screenshots").resolve("snd-spectator-" + name + ".png");
             Files.createDirectories(output.getParent());
             image.writeToFile(output);
-            int left = -1, right = -1, top = -1, bottom = -1, labelPixels = 0;
+            int left = -1, right = -1, top = -1, bottom = -1, overlayPixels = 0;
             if (keepKillerLabel) {
                 var state = clientState();
                 require(state != null && state.stage() == Stage.DEATH, "Killer exception is only valid during the death camera");
@@ -477,12 +505,12 @@ public final class SndSpectatorClientProbe {
             }
             for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
                 if ((image.getPixelRGBA(x, y) & 0xFFFFFF) == 0) continue;
-                if (keepKillerLabel && x >= left && x < right && y >= top && y < bottom) labelPixels++;
-                else throw new IllegalStateException("Blackout left non-label pixels visible at " + x + "," + y);
+                if (x >= left && x < right && y >= top && y < bottom) overlayPixels++;
+                else throw new IllegalStateException("Blackout left unexpected pixels visible at " + x + "," + y);
             }
             if (keepKillerLabel) {
-                require(labelPixels > 0, "Full blackout also hid the required killer label");
-                evidence.put("blackBehindKiller", Map.of("nonBlackLabelPixels", labelPixels,
+                require(overlayPixels > 0, "Full blackout also hid the required killer label");
+                evidence.put("blackBehindKiller", Map.of("nonBlackLabelPixels", overlayPixels,
                         "verification", "Every framebuffer pixel outside the measured killer-text rectangle is RGB zero"));
             } else evidence.put(name, "Every framebuffer RGB pixel equals zero");
         }

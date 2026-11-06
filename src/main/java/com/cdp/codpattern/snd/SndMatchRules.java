@@ -23,7 +23,8 @@ public record SndMatchRules(int firstWarmupTicks, int warmupTicks, int actionTic
                 .defineInRange("firstWarmupSeconds", 15, 1, 120);
         WARMUP = builder.defineInRange("warmupSeconds", 5, 1, 120);
         ACTION = builder.defineInRange("actionSeconds", 120, 1, 1800);
-        ROUND_RESULT = builder.defineInRange("roundResultSeconds", 5, 1, 120);
+        ROUND_RESULT = builder.comment("Time to display the round result before the next round's preparation.")
+                .defineInRange("roundResultSeconds", 3, 1, 120);
         MATCH_RESULT = builder.defineInRange("matchResultSeconds", 5, 1, 120);
         WINS = builder.defineInRange("roundsToWin", 6, 1, 30);
         PLANT = builder.defineInRange("plantSeconds", 5, 1, 120);

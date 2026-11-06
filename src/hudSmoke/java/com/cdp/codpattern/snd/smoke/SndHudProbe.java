@@ -28,6 +28,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.*;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
@@ -40,6 +41,7 @@ import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.entity.player.Player;
@@ -48,6 +50,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
+import net.minecraftforge.client.event.sound.PlaySoundEvent;
 import net.minecraftforge.client.gui.LoadingErrorScreen;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -60,12 +63,14 @@ import net.minecraftforge.fml.common.Mod;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 /** Drives one deployed room through the same network, kit, death and rendering paths as normal play. */
@@ -77,10 +82,11 @@ public final class SndHudProbe {
     private static final String ENEMY_TEAM = OWN_TEAM.equals("red") ? "blue" : "red";
     private static final boolean SMALL_GUN = Boolean.getBoolean("snd.hud.smallGunCard");
     private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
+    private static final boolean ROUND_SUMMARY = Boolean.getBoolean("snd.hud.roundSummary");
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
-    private enum Phase { TITLE, WORLD, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
-        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, EXIT, DONE }
+    private enum Phase { TITLE, WORLD, LOBBY_COVER, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
+        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
     private static long entered = System.nanoTime();
@@ -96,6 +102,13 @@ public final class SndHudProbe {
     private static long pulseCapturedAt;
     private static int warmupFrames;
     private static int initialScale;
+    private static int summaryRound = 1;
+    private static final List<Integer> summarySeconds = new ArrayList<>();
+    private static long summaryBlackFrameTime;
+    private static int animationFrames;
+    private static long animationStarted, lastAnimationFrame;
+    private static boolean animationComplete;
+    private static final List<SoundInstance> deathTones = new CopyOnWriteArrayList<>();
     private static ServerPlayer planter;
     private static long plantSequence;
     private static UUID realId;
@@ -151,9 +164,22 @@ public final class SndHudProbe {
                         mc.setScreen(null);
                         check(ModList.get().isLoaded("lrtactical"), "Install LR Tactical in this isolated smoke world");
                         realId = mc.player.getUUID();
-                        server(mc, () -> setup(mc.getSingleplayerServer()));
-                        next(Phase.KIT);
+                        if (ROUND_SUMMARY) {
+                            mc.setScreen(new SndLobbyCoverProbe());
+                            next(Phase.LOBBY_COVER);
+                        } else {
+                            server(mc, () -> setup(mc.getSingleplayerServer()));
+                            next(Phase.KIT);
+                        }
                     }
+                }
+                case LOBBY_COVER -> {
+                    if (!(mc.screen instanceof SndLobbyCoverProbe lobby) || !lobby.coverRendered()) return;
+                    evidence.put("lobbyCover", lobby.evidence(mc));
+                    capture(mc, "lobby-cover");
+                    lobby.onClose();
+                    server(mc, () -> setup(mc.getSingleplayerServer()));
+                    next(Phase.SUMMARY_PLAY);
                 }
                 case KIT -> {
                     if (!roomPhase().equals("PLAYING") || !value("alive").equals("true")
@@ -358,6 +384,44 @@ public final class SndHudProbe {
                     capture(mc, "planted-no-attackers");
                     leave();
                 }
+                case SUMMARY_PLAY -> {
+                    if (!roomPhase().equals("PLAYING") || !value("round").equals(Integer.toString(summaryRound))
+                            || !value("alive").equals("true") || SndSpectatorClient.controlled()) return;
+                    if (summaryRound == 4) {
+                        check(value("attackers").equals("blue") && !value("role").equals(evidence.get("openingRole")),
+                                "Round four did not switch sides as announced");
+                        evidence.put("round4Role", value("role"));
+                        leave();
+                        return;
+                    }
+                    if (summaryRound == 1) evidence.put("openingRole", value("role"));
+                    if (summaryRound == 3 && animationFrames == 0) return; // Keep a real combat frame before the result.
+                    deathTones.clear();
+                    server(mc, () -> {
+                        if (summaryRound == 2) {
+                            eliminate(real(mc), peers.get(1));
+                        } else {
+                            eliminate(peers.get(1), real(mc));
+                            if (summaryRound == 1) eliminate(peers.get(1), real(mc)); // Duplicate death must be silent.
+                            eliminate(peers.get(2), null); // The cue belongs to every listener, irrespective of the killer.
+                        }
+                    });
+                    summarySeconds.clear();
+                    next(summaryRound == 2 ? Phase.SUMMARY_BLACKOUT : Phase.SUMMARY_RESULT);
+                }
+                case SUMMARY_RESULT -> {
+                    // Capture from completed frames below. The referee alone ends the result and starts the next round.
+                    if (!value("round").equals(Integer.toString(summaryRound + 1))) return;
+                    check(summarySeconds.equals(List.of(3, 2, 1)), "Unexpected result countdown in round "
+                            + summaryRound + ": " + summarySeconds);
+                    var pitches = deathTones.stream().map(SoundInstance::getPitch).toList();
+                    var expected = summaryRound == 2 ? List.of(0.75F) : List.of(1.5F, 1.5F);
+                    evidence.put("round" + summaryRound + "DeathPitches", pitches);
+                    check(pitches.equals(expected), "Round " + summaryRound + " death tones: expected " + expected + ", got " + pitches);
+                    evidence.put("round" + summaryRound + "Countdown", List.copyOf(summarySeconds));
+                    summaryRound++;
+                    next(Phase.SUMMARY_PLAY);
+                }
                 case EXIT -> {
                     if (ticks < 12 || ROOM.equals(ClientMatchState.roomContextName()) || SndSpectatorClient.controlled()) return;
                     capture(mc, "after-exit");
@@ -376,8 +440,69 @@ public final class SndHudProbe {
         if (phase == Phase.FOLLOW && !SndSpectatorClient.hidesHud()) followStockPosts++;
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void deathToneRequested(PlaySoundEvent event) {
+        if (!ROUND_SUMMARY || (phase != Phase.SUMMARY_BLACKOUT && phase != Phase.SUMMARY_RESULT)) return;
+        SoundInstance sound = event.getSound();
+        if (sound != null && sound.getSource() == SoundSource.PLAYERS
+                && sound.getLocation().toString().equals("minecraft:block.note_block.harp")) {
+            // Forge fires before the engine resolves the sound. Read its resolved pitch at the next round.
+            deathTones.add(sound);
+        }
+    }
+
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (ROUND_SUMMARY && event.phase == TickEvent.Phase.END && !animationComplete && summaryRound >= 3) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen == null && mc.getOverlay() == null) {
+                try { captureSummaryAnimation(mc); } catch (Exception error) { finish(mc, error); return; }
+            }
+        }
+        if (phase == Phase.SUMMARY_BLACKOUT && event.phase == TickEvent.Phase.END) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen != null || mc.getOverlay() != null || !roomPhase().equals("PLAYING")
+                    || !SndSpectatorClient.hidesHud() || pending != null) return;
+            try {
+                var blackFrame = SndSpectatorClient.class.getDeclaredField("blackFrameRendered");
+                blackFrame.setAccessible(true);
+                if (!blackFrame.getBoolean(null)) return;
+                check(deathTones.isEmpty(), "The local player's own death requested a death tone");
+                evidence.put("selfDeathToneCount", deathTones.size());
+                recordSummaryScene(mc, "r2-before-result-black", false);
+                summaryBlackFrameTime = System.nanoTime();
+                // End the round only after an opaque death frame, before its next client tick can request FOLLOW.
+                server(mc, () -> eliminate(peers.get(0), peers.get(1)));
+                next(Phase.SUMMARY_RESULT);
+            } catch (Throwable error) { finish(mc, error); }
+            return;
+        }
+        if (phase == Phase.SUMMARY_RESULT && event.phase == TickEvent.Phase.END) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen != null || mc.getOverlay() != null || !roomPhase().equals("ROUND_END")
+                    || !value("round").equals(Integer.toString(summaryRound))) return;
+            try {
+                boolean won = summaryRound != 2;
+                check(value("team").equals(OWN_TEAM) && value("roundWinner").equals(won ? OWN_TEAM : ENEMY_TEAM),
+                        "Wrong viewer or winner for round " + summaryRound);
+                check(value("switchSidesNextRound").equals(Boolean.toString(summaryRound == 3)), "Wrong side-switch notice");
+                check(value("alive").equals(Boolean.toString(won)), "Expected to be eliminated only for the losing result");
+                int seconds = (snapshot().remainingTimeTicks() + 19) / 20;
+                if (!summarySeconds.contains(seconds)) {
+                    String name = "result-r" + summaryRound + (won ? "-won-" : "-lost-dead-") + seconds;
+                    if (won) {
+                        capture(mc, name);
+                    } else {
+                        check(summaryBlackFrameTime != 0, "Missing pre-result blackout");
+                        if (summarySeconds.isEmpty()) evidence.put("blackToFirstResultMs",
+                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - summaryBlackFrameTime));
+                        recordSummaryScene(mc, name, true);
+                    }
+                    summarySeconds.add(seconds);
+                }
+            } catch (Throwable error) { finish(mc, error); }
+            return;
+        }
         // At these window sizes even a short system message paints over the right-hand HUD.
         if (((SMALL_GUN || STOCK_GUN) && phase == Phase.LIVE) || (STOCK_GUN && phase == Phase.FOLLOW)) {
             var mc = Minecraft.getInstance();
@@ -607,6 +732,51 @@ public final class SndHudProbe {
     }
     private static void setScale(Minecraft mc, int scale) { mc.options.guiScale().set(scale); mc.resizeDisplay(); }
     private static Path resultPath() { return Path.of(System.getProperty("snd.hud.result")).toAbsolutePath().normalize(); }
+    private static void captureSummaryAnimation(Minecraft mc) throws Exception {
+        long now = System.nanoTime();
+        String stage;
+        if (value("round").equals("3") && roomPhase().equals("PLAYING") && animationFrames == 0) {
+            stage = "before";
+            animationStarted = now;
+        } else if (value("round").equals("3") && roomPhase().equals("ROUND_END") && (animationFrames == 1
+                || now - lastAnimationFrame >= TimeUnit.MILLISECONDS.toNanos(160))) {
+            stage = "result";
+        } else if (value("round").equals("4") && animationFrames > 1) {
+            stage = "after";
+            animationComplete = true;
+        } else return;
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(now - animationStarted);
+        Path dir = resultPath().getParent().resolve("animation");
+        Files.createDirectories(dir);
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            image.writeToFile(dir.resolve("%03d-%05dms-%s.png".formatted(animationFrames, elapsed, stage)));
+        }
+        animationFrames++;
+        lastAnimationFrame = now;
+        if (animationComplete) evidence.put("animation", Map.of("frames", animationFrames, "elapsedMs", elapsed));
+    }
+    private static void recordSummaryScene(Minecraft mc, String name, boolean visible) throws Exception {
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            Path path = resultPath().getParent().resolve("screenshots/snd-hud-" + name + ".png");
+            Files.createDirectories(path.getParent());
+            image.writeToFile(path);
+            int width = image.getWidth(), height = image.getHeight(), samples = 0, lit = 0;
+            var colors = new HashSet<Integer>();
+            // Sample the world above and below the result card, away from the killer label and the outer trim.
+            for (int y = height / 5; y < 9 * height / 10; y += 4) {
+                if (y > height * 3 / 10 && y < height * 4 / 5) continue;
+                for (int x = width / 8; x < width * 7 / 8; x += 4) {
+                    int rgb = image.getPixelRGBA(x, y) & 0xFFFFFF;
+                    samples++;
+                    colors.add(rgb);
+                    if (rgb != 0) lit++;
+                }
+            }
+            evidence.put(name, Map.of("worldSamples", samples, "nonBlack", lit, "distinctColors", colors.size()));
+            check(visible ? lit > samples / 3 && colors.size() > 8 : lit == 0,
+                    "Unexpected world pixels at " + name + ": " + lit + "/" + samples + ", colors=" + colors.size());
+        }
+    }
     private static void capture(Minecraft mc, String label) {
         Screenshot.grab(resultPath().getParent().toFile(), "snd-hud-" + label + ".png", mc.getMainRenderTarget(), msg ->
                 LogUtils.getLogger().info("SND_HUD_SMOKE {}", msg.getString()));
