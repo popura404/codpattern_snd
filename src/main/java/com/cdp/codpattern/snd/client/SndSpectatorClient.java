@@ -81,7 +81,17 @@ public final class SndSpectatorClient {
 
     private static boolean targetReady() {
         Minecraft mc = Minecraft.getInstance();
-        return controlled() && state.stage() == Stage.FOLLOW
+        if (!controlled()) return false;
+        if (state.stage() == Stage.BOMB) {
+            // The fixed camera uses the observer's own entity at the position chosen by the server.
+            var snapshot = SndBombClientInput.snapshot().orElse(null);
+            return mc.getCameraEntity() == mc.player && mc.level.hasChunkAt(mc.player.blockPosition())
+                    && snapshot != null && state.roomKey().equals(snapshot.roomKey())
+                    && state.round() == SndBombClientInput.number(snapshot, "round", 0)
+                    && state.generation().toString().equals(SndBombClientInput.value(snapshot, "generation", ""))
+                    && "PLANTED".equals(SndBombClientInput.value(snapshot, "bombState", ""));
+        }
+        return state.stage() == Stage.FOLLOW
                 && mc.level.getEntity(state.targetId()) instanceof Player target
                 && target != mc.player && target.isAlive() && !target.isSpectator()
                 && mc.getCameraEntity() == target;
@@ -110,15 +120,17 @@ public final class SndSpectatorClient {
     }
 
     public static boolean hidesHud() {
-        return controlled() && (state.stage() != Stage.FOLLOW || !targetReady() || !targetFrameRendered);
+        return controlled() && (!targetFrameRendered || !targetReady());
     }
+
+    public static boolean watchingBomb() { return controlled() && state.stage() == Stage.BOMB; }
 
     /** Draw after the world/HUD but before screens, including F1-hidden HUD frames. */
     public static void render() {
         if (!controlled()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.getOverlay() != null) return;
-        if (state.stage() == Stage.FOLLOW && targetReady() && targetFrameRendered) return;
+        if (targetFrameRendered && targetReady()) return;
         GuiGraphics graphics = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
         int width = mc.getWindow().getGuiScaledWidth(), height = mc.getWindow().getGuiScaledHeight();
         if (state.stage() == Stage.DEATH) {
@@ -135,7 +147,7 @@ public final class SndSpectatorClient {
             graphics.pose().popPose();
             graphics.flush();
             if (alpha == 255) blackFrameRendered = true;
-        } else if (state.stage() == Stage.WAITING || !targetReady() || !targetFrameRendered) {
+        } else {
             graphics.fill(0, 0, width, height, 300, 0xFF000000);
             blackFrameRendered = true;
             // Keep the first fully rendered target frame covered, not just its arrival packet.

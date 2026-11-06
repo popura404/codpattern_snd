@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class SndSpectatorToastMixin {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void snd$keepDeathScreenClear(CallbackInfo callback) {
-        if (SndSpectatorClient.hidesHud() || SndRoundResultHud.visibleResult().isPresent()) callback.cancel();
+        if (SndSpectatorClient.hidesHud() || SndSpectatorClient.watchingBomb()
+                || SndRoundResultHud.visibleResult().isPresent()) callback.cancel();
     }
 }

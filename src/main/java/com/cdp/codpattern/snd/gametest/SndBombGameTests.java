@@ -14,6 +14,7 @@ import com.cdp.codpattern.config.path.ConfigPath;
 import com.cdp.codpattern.snd.SndMatchRules;
 import com.cdp.codpattern.snd.c4.SndC4Content;
 import com.cdp.codpattern.snd.c4.SndC4Entity;
+import com.cdp.codpattern.snd.network.SndSpectatorNetwork.Stage;
 import com.cdp.codpattern.snd.room.SndBomb;
 import com.cdp.codpattern.snd.room.SndMap;
 import com.cdp.codpattern.snd.storage.SndDeployment;
@@ -43,7 +44,9 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.ThrownEgg;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -68,6 +71,70 @@ import java.util.function.BooleanSupplier;
 @PrefixGameTestTemplate(false)
 public final class SndBombGameTests {
     private SndBombGameTests() { }
+
+    @GameTest(template = "empty", batch = "snd_bomb_spectator", timeoutTicks = 950)
+    public static void eliminatedAttackersWatchThePlantedBombUntilResolution(GameTestHelper helper) throws Exception {
+        var f = new Fixture(helper, 40, 1, 1, 15);
+        var s = new Script(f);
+        s.once(f::start);
+        s.await(f::playing);
+        s.once(() -> {
+            f.kill(f.red2);
+            f.kill(f.red3);
+            for (var dead : List.of(f.red2, f.red3)) {
+                var state = f.map.spectatorState(dead).orElseThrow();
+                f.map.spectatorInput(dead, state.generation(), state.round(), state.session(), 1, 0, true);
+            }
+        });
+        s.await(() -> f.red2.getCamera() == f.red && f.red3.getCamera() == f.red);
+        s.once(() -> { f.move(f.red, f.pickup); f.pickup(f.red); f.move(f.red, f.a); f.begin(f.red); });
+        s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
+        s.once(() -> {
+            f.release(f.red);
+            f.check(f.map.spectatorState(f.red2).orElseThrow().stage() == Stage.FOLLOW, "C4 displaced a living teammate");
+            f.kill(f.red);
+            var death = f.map.spectatorState(f.red).orElseThrow();
+            f.map.spectatorInput(f.red, death.generation(), death.round(), death.session(), 1, 0, true);
+        });
+        s.delay(2);
+        s.once(() -> {
+            f.check(f.map.spectatorState(f.red).orElseThrow().stage() == Stage.DEATH, "Final attacker skipped the death transition");
+            f.checkBombCamera(f.red2);
+            f.checkBombCamera(f.red3);
+            var state = f.map.spectatorState(f.red3).orElseThrow();
+            f.leave(f.red3);
+            f.map.spectatorInput(f.red3, state.generation(), state.round(), state.session(), 2, 1, false);
+            f.check(f.map.spectatorState(f.red3).isEmpty() && !f.red3.isSpectator() && f.red3.getCamera() == f.red3,
+                    "Leaving the C4 view retained or reopened the camera");
+        });
+        s.await(() -> f.map.spectatorState(f.red).orElseThrow().stage() == Stage.BOMB);
+        s.once(() -> f.checkBombCamera(f.red));
+        s.await(() -> f.phase().equals("ROUND_END"));
+        s.once(() -> f.check(f.number("redScore") == 1 && f.text(f.red, "roundReason").equals("exploded")
+                        && f.map.spectatorState(f.red).map(state -> state.stage() != Stage.BOMB).orElse(true),
+                "C4 view outlasted the fuse result"));
+        s.await(() -> f.map.isPreparing() && f.map.currentRound() == 2);
+        s.once(() -> f.check(f.map.spectatorState(f.red).isEmpty() && f.map.spectatorState(f.red2).isEmpty()
+                        && f.red.getCamera() == f.red && !f.red.isSpectator(), "New round retained the bomb camera"));
+        s.await(f::playing);
+        s.once(() -> { f.move(f.red, f.pickup); f.pickup(f.red); f.move(f.red, f.b); f.begin(f.red); });
+        s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
+        s.once(() -> {
+            f.release(f.red);
+            for (var attacker : List.of(f.red, f.red2)) {
+                f.kill(attacker);
+                var death = f.map.spectatorState(attacker).orElseThrow();
+                f.map.spectatorInput(attacker, death.generation(), death.round(), death.session(), 1, 0, true);
+            }
+        });
+        s.await(() -> f.map.spectatorState(f.red).orElseThrow().stage() == Stage.BOMB);
+        s.once(() -> { f.checkBombCamera(f.red); f.move(f.blue, f.b); f.begin(f.blue); });
+        s.await(() -> f.phase().equals("ROUND_END"));
+        s.once(() -> f.check(f.text(f.blue, "roundReason").equals("defused") && f.number("blueScore") == 1
+                        && f.map.spectatorState(f.red).map(state -> state.stage() != Stage.BOMB).orElse(true),
+                "Defuse did not retire the bomb camera"));
+        s.run();
+    }
 
     @GameTest(template = "empty", batch = "snd_bomb_geometry_movement", timeoutTicks = 1000)
     public static void flatSitesDefuseCylinderAndMovementLockIncludeReleaseGrace(GameTestHelper helper) throws Exception {
@@ -855,6 +922,17 @@ public final class SndBombGameTests {
         int number(String key) { return number(red, key); }
         String phase() { return snapshot(red).phaseKey(); }
         boolean playing() { return phase().equals("PLAYING"); }
+        void checkBombCamera(ServerPlayer viewer) {
+            var state = map.spectatorState(viewer).orElseThrow();
+            check(playing() && state.stage() == Stage.BOMB && state.targetId() == -1 && viewer.isSpectator()
+                            && viewer.getCamera() == viewer, "Expected locked bomb view with no player target");
+            Vec3 target = assertObjectiveEntity().position().add(0, .35, 0);
+            Vec3 eye = viewer.getEyePosition();
+            check(target.subtract(eye).length() > .4 && viewer.getLookAngle().dot(target.subtract(eye).normalize()) > .96
+                            && helper.getLevel().clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER,
+                            ClipContext.Fluid.NONE, viewer)).getType() == HitResult.Type.MISS,
+                    "Bomb camera is inside the device or looking away/through a wall: eye=" + eye + ", C4=" + target);
+        }
         void move(ServerPlayer player, BlockPos feet) {
             move(player, Vec3.atBottomCenterOf(feet));
         }

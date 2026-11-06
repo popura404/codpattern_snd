@@ -99,6 +99,9 @@ public final class SndBomb {
     }
 
     public boolean planted() { return state == State.PLANTED; }
+    Optional<Vec3> plantedPosition() {
+        return planted() && current() ? Optional.of(position) : Optional.empty();
+    }
     public long fuseDeadline() { return fuseDeadline; }
     public boolean interacting(UUID player) {
         return current() && map.isActiveCombat() && operation != null && operation.player.equals(player)

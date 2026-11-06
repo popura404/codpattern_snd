@@ -24,7 +24,7 @@ public final class SndBombWorldMarkers {
     public static void render(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || mc.options.hideGui || SndSpectatorClient.hidesHud()
+        if (mc.player == null || mc.level == null || mc.options.hideGui || SndSpectatorClient.hidesHud() || SndSpectatorClient.watchingBomb()
                 || !event.getCamera().isInitialized()) return;
         var snapshot = SndBombClientInput.snapshot().orElse(null);
         if (snapshot == null || !(snapshot.phaseKey().equals("PLAYING") || snapshot.phaseKey().equals("WARMUP"))

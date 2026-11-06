@@ -18,9 +18,9 @@ import java.util.function.Supplier;
 
 /** The server owns targets; the client only acknowledges a rendered blackout or requests a direction. */
 public final class SndSpectatorNetwork {
-    public enum Stage { CLEAR, DEATH, FOLLOW, WAITING }
+    public enum Stage { CLEAR, DEATH, FOLLOW, WAITING, BOMB }
     private static final UUID EMPTY = new UUID(0, 0);
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(SndAddon.MOD_ID, "spectator"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

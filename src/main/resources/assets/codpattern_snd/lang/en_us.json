@@ -134,6 +134,7 @@
   "hud.codpattern_snd.attack": "Attackers",
   "hud.codpattern_snd.defend": "Defenders",
   "hud.codpattern_snd.spectating": "Spectating",
+  "hud.codpattern_snd.bomb_camera": "C4 camera · Site %s",
   "hud.codpattern_snd.killer": "Killed by: %s",
   "hud.codpattern_snd.killer_environment": "Environment",
   "hud.codpattern_snd.score": "KORTAC %s  –  %s SPECGRU  ·  %s",

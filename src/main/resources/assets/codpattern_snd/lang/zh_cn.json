@@ -134,6 +134,7 @@
   "hud.codpattern_snd.attack": "进攻方",
   "hud.codpattern_snd.defend": "防守方",
   "hud.codpattern_snd.spectating": "观战",
+  "hud.codpattern_snd.bomb_camera": "C4 视角 · %s 点",
   "hud.codpattern_snd.killer": "击杀者：%s",
   "hud.codpattern_snd.killer_environment": "环境",
   "hud.codpattern_snd.score": "战术核心 %s  –  %s 特别小组  ·  %s",

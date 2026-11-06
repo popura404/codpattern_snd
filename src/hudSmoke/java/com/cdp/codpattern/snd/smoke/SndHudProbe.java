@@ -84,6 +84,7 @@ public final class SndHudProbe {
     private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
     private static final boolean ROUND_SUMMARY = Boolean.getBoolean("snd.hud.roundSummary");
     private static final boolean FINAL_RESULT = Boolean.getBoolean("snd.hud.finalResult");
+    private static final boolean BOMB_SPECTATOR = Boolean.getBoolean("snd.hud.bombSpectator");
     private static final boolean OPENING = Boolean.getBoolean("snd.hud.opening");
     private static final boolean COMBAT = Boolean.getBoolean("snd.hud.combat");
     private static final SmokeStartVote startVote = new SmokeStartVote();
@@ -92,7 +93,7 @@ public final class SndHudProbe {
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
     private enum Phase { TITLE, WORLD, LOBBY_COVER, START_VOTE, OPENING_FLOW, COMBAT_CHECK, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
-        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, FINAL_RESULT, EXIT, DONE }
+        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, FINAL_RESULT, BOMB_SPECTATOR, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
     private static long entered = System.nanoTime();
@@ -145,7 +146,8 @@ public final class SndHudProbe {
         try {
             ticks++;
             int timeout = phase.ordinal() <= Phase.WORLD.ordinal() ? 210 :
-                    phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK || phase == Phase.FINAL_RESULT ? 90 : 40;
+                    phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK || phase == Phase.FINAL_RESULT
+                            || phase == Phase.BOMB_SPECTATOR ? 90 : 40;
             check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(timeout),
                     "Timed out at " + phase + " phase=" + roomPhase() + " score=" + score()
                             + " counts=" + (mc.player == null ? "-" : counts(mc.player)) + " target=" + value("equipmentTarget"));
@@ -197,8 +199,11 @@ public final class SndHudProbe {
                     if (startVote.poll(mc, room(), peers, true, name -> capture(mc, name))) {
                         evidence.put("voteParticipants", peers.size() + 1);
                         next(COMBAT ? Phase.COMBAT_CHECK : OPENING ? Phase.OPENING_FLOW : FINAL_RESULT ? Phase.FINAL_RESULT
-                                : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
+                                : BOMB_SPECTATOR ? Phase.BOMB_SPECTATOR : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
                     }
+                }
+                case BOMB_SPECTATOR -> {
+                    if (BombSpectatorClientProbe.tick(mc, peers, evidence)) leave();
                 }
                 case FINAL_RESULT -> {
                     if (finalResult.tick(mc, room(), peers, evidence)) leave();
@@ -504,6 +509,12 @@ public final class SndHudProbe {
 
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (phase == Phase.BOMB_SPECTATOR && event.phase == TickEvent.Phase.END) {
+            var mc = Minecraft.getInstance();
+            try { BombSpectatorClientProbe.frame(mc, evidence); }
+            catch (Exception error) { finish(mc, error); }
+            return;
+        }
         if (phase == Phase.FINAL_RESULT && event.phase == TickEvent.Phase.END) {
             var mc = Minecraft.getInstance();
             try { finalResult.frame(mc, peers, evidence); }
@@ -747,7 +758,7 @@ public final class SndHudProbe {
                 : victim.damageSources().playerAttack(killer))), "Death did not route through the room");
     }
 
-    private static void beginPlant(ServerPlayer attacker) {
+    static void beginPlant(ServerPlayer attacker) {
         planter = attacker;
         // Both points are part of the same deployed smoke world used by the first-person C4 probe.
         move(attacker, 8.5, 8.5, 0);
@@ -801,7 +812,7 @@ public final class SndHudProbe {
     private static SndMap room() { return (SndMap) FPSMCore.getInstance().getMapByTypeWithName(SndAddon.GAME_TYPE, "snd-ui-smoke").orElseThrow(); }
     private static ServerPlayer real(Minecraft mc) { return mc.getSingleplayerServer().getPlayerList().getPlayer(realId); }
     static void server(Minecraft mc, Runnable action) { pending = CompletableFuture.runAsync(action, mc.getSingleplayerServer()); }
-    private static void move(ServerPlayer p, double x, double z, float yaw) { p.teleportTo(p.serverLevel(), x, 80, z, yaw, 0); p.setDeltaMovement(0, 0, 0); p.setOnGround(true); }
+    static void move(ServerPlayer p, double x, double z, float yaw) { p.teleportTo(p.serverLevel(), x, 80, z, yaw, 0); p.setDeltaMovement(0, 0, 0); p.setOnGround(true); }
     private static ModeRuntimeStateSnapshot snapshot() { return ClientModeRuntimeState.snapshot(ROOM).orElse(null); }
     private static String value(String key) { var s = snapshot(); return s == null ? "" : SndBombClientInput.value(s, key, ""); }
     private static String roomPhase() { var s = snapshot(); return s == null ? "" : s.phaseKey(); }

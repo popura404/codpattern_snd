@@ -83,6 +83,12 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     boolean preparing() { return phase == Phase.COUNTDOWN || phase == Phase.WARMUP; }
     boolean activeCombat() { return playing() && currentMatch(); }
     boolean isAttacker(ServerPlayer player) { return player != null && team(player).equals(attackers()); }
+    Optional<Vec3> spectatorBombTarget(ServerPlayer viewer) {
+        if (!activeCombat() || !bomb.planted()) return Optional.empty();
+        return map.getMapTeams().getTeamByPlayer(viewer)
+                .filter(t -> t.name.equals(attackers()) && Collections.disjoint(t.getPlayerList(), alive))
+                .flatMap(t -> bomb.plantedPosition());
+    }
     UUID matchGeneration() { return generation; }
     int currentRound() { return round; }
     private boolean initialPreparation() { return phase == Phase.COUNTDOWN || (phase == Phase.WARMUP && round == 1); }
@@ -381,6 +387,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         if (id.equals("red")) redScore++; else blueScore++;
         if (Math.max(redScore, blueScore) >= rules.roundsToWin()) finish(id);
         else phase(Phase.ROUND_END, rules.roundResultTicks());
+        // Publish the result before retiring the bomb camera so its viewer sees the result card immediately.
+        spectators.tick(members());
     }
     private void finish(String id) {
         bomb.clear();

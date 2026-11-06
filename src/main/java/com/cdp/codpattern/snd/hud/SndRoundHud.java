@@ -67,6 +67,7 @@ public final class SndRoundHud {
             feedBottom = Math.min(feedBottom, height / 2 + 20);
         }
         SndKillFeedHud.render(gui, snapshot, 8, feedY, Math.min(240, width / 2 - 10), feedBottom);
+        if (SndSpectatorClient.watchingBomb()) return;
         if (subject != null) renderPlayerStatus(gui, mc, subject, width, height, snapshot);
         SndEquipmentHud.render(gui, mc, width, height, snapshot);
         if ("PLAYING".equals(snapshot.phaseKey()) && "true".equals(value(snapshot, "alive", "false"))) {
@@ -105,7 +106,10 @@ public final class SndRoundHud {
         y += font.lineHeight + 3;
 
         if ("PLAYING".equals(state.phaseKey())) {
-            y = drawLines(gui, font, teamRole(state), x, y, infoWidth, SndTheme.ACCENT);
+            Component label = SndSpectatorClient.watchingBomb()
+                    ? Component.translatable("hud.codpattern_snd.bomb_camera", value(state, "bombSite", ""))
+                    : teamRole(state);
+            y = drawLines(gui, font, label, x, y, infoWidth, SndTheme.ACCENT);
         } else if ("ENDED".equals(state.phaseKey())) {
             String winner = value(state, "roundWinner", "");
             if ("red".equals(winner) || "blue".equals(winner)) {

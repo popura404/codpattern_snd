@@ -6,7 +6,10 @@ import com.cdp.codpattern.snd.network.SndSpectatorNetwork.Stage;
 import com.cdp.codpattern.snd.network.SndSpectatorNetwork.State;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -21,6 +24,11 @@ import java.util.function.Function;
 /** Room-owned cameras. A client may acknowledge darkness or cycle an eligible teammate, never choose an entity. */
 final class SndSpectators {
     static final int DEATH_TRANSITION_TICKS = 80;
+    // Try elevated diagonals, cardinals and finally an overhead view for a bomb enclosed on every side.
+    private static final List<Vec3> BOMB_EYE_OFFSETS = List.of(
+            new Vec3(2.2, 1.4, 2.2), new Vec3(-2.2, 1.4, 2.2), new Vec3(-2.2, 1.4, -2.2), new Vec3(2.2, 1.4, -2.2),
+            new Vec3(3.1, 1.4, 0), new Vec3(-3.1, 1.4, 0), new Vec3(0, 1.4, 3.1), new Vec3(0, 1.4, -3.1),
+            new Vec3(0, 2.2, 0));
 
     private final SndMap map;
     private final Function<ServerPlayer, List<ServerPlayer>> targets;
@@ -130,7 +138,7 @@ final class SndSpectators {
                 .findFirst().orElse(null);
         if (target == null) {
             if (!eligible.isEmpty()) follow(player, session, eligible.get(0));
-            else waitForTeammate(player, session);
+            else noTeammate(player, session);
         } else follow(player, session, target);
     }
 
@@ -144,7 +152,7 @@ final class SndSpectators {
     private void choose(ServerPlayer player, Session session, int direction) {
         List<ServerPlayer> eligible = eligible(player);
         if (eligible.isEmpty()) {
-            waitForTeammate(player, session);
+            noTeammate(player, session);
             return;
         }
         int index = -1;
@@ -168,6 +176,48 @@ final class SndSpectators {
             send(player, session);
             map.syncRuntimeState(player);
         }
+    }
+
+    private void noTeammate(ServerPlayer viewer, Session session) {
+        var target = map.rounds.spectatorBombTarget(viewer);
+        if (target.isEmpty()) {
+            waitForTeammate(viewer, session);
+            return;
+        }
+        if (session.stage == Stage.BOMB) {
+            hold(viewer, session);
+            return;
+        }
+        // Keep the spectator as the camera entity so the C4 remains visible in first person.
+        Vec3 aim = target.get().add(0, .35, 0);
+        Vec3 eye = bombCameraEye(viewer, aim);
+        Vec3 look = aim.subtract(eye);
+        session.position = eye.subtract(0, viewer.getEyeHeight(), 0);
+        session.yaw = (float)Math.toDegrees(Math.atan2(-look.x, look.z));
+        session.pitch = (float)Math.toDegrees(Math.atan2(-look.y, look.horizontalDistance()));
+        session.stage = Stage.BOMB;
+        session.target = null;
+        session.targetId = -1;
+        hold(viewer, session);
+        send(viewer, session);
+        map.syncRuntimeState(viewer);
+    }
+
+    private Vec3 bombCameraEye(ServerPlayer viewer, Vec3 aim) {
+        var bounds = map.getMapArea().getBlockInclusiveAABB();
+        Vec3 best = aim;
+        for (Vec3 offset : BOMB_EYE_OFFSETS) {
+            Vec3 eye = new Vec3(Mth.clamp(aim.x + offset.x, bounds.minX + .2, bounds.maxX - .2),
+                    Mth.clamp(aim.y + offset.y, bounds.minY + .2, bounds.maxY - .2),
+                    Mth.clamp(aim.z + offset.z, bounds.minZ + .2, bounds.maxZ - .2));
+            var hit = map.getServerLevel().clip(new ClipContext(aim, eye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer));
+            if (hit.getType() != HitResult.Type.MISS) {
+                double distance = Math.max(0, aim.distanceTo(hit.getLocation()) - .25);
+                eye = aim.add(eye.subtract(aim).normalize().scale(distance));
+            }
+            if (eye.distanceToSqr(aim) > best.distanceToSqr(aim)) best = eye;
+        }
+        return best;
     }
 
     private void waitForTeammate(ServerPlayer player, Session session) {
