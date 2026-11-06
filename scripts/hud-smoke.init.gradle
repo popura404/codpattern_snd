@@ -1,0 +1,28 @@
+// Isolated client fixture with the optional LR Tactical mod installed only for this HUD run.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        def smoke = p.sourceSets.create('sndHudSmoke') {
+            java.setSrcDirs([p.file('src/hudSmoke/java')])
+            compileClasspath = p.sourceSets.main.runtimeClasspath
+            runtimeClasspath = output + compileClasspath
+        }
+        def dir = p.file(p.findProperty('hudSmokeDir') ?: 'build/hud-ui-smoke')
+        def run = p.minecraft.runs.getByName('client')
+        run.workingDirectory dir
+        run.property 'snd.hud.smoke', 'true'
+        run.property 'snd.hud.result', new File(dir, 'result.json').absolutePath
+        run.args '--width', '1280', '--height', '720'
+        run.mods.maybeCreate('codpattern_snd').source(smoke)
+        def lrJar = p.file(p.findProperty('hudLrJar') ?:
+                '../codPattern/libs-extracted/lr-tactical-0.3.0_mapped_parchment_2023.09.03-1.20.1.jar')
+        p.tasks.matching { it.name == 'runClient' }.configureEach {
+            dependsOn p.tasks.named(smoke.classesTaskName)
+            doFirst {
+                assert dir.canonicalFile.toPath().startsWith(p.layout.buildDirectory.get().asFile.canonicalFile.toPath())
+                assert new File(dir, 'saves/snd-smoke/level.dat').isFile(): 'First copy a stopped deployed world with scripts/prepare-c4-smoke.py'
+                assert lrJar.isFile(): 'Provide the mapped LR Tactical 0.3.0 dev JAR via -PhudLrJar'
+                p.copy { from lrJar; into new File(dir, 'mods') }
+            }
+        }
+    }
+}

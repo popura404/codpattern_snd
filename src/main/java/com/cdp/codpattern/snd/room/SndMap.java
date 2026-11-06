@@ -1,5 +1,7 @@
 package com.cdp.codpattern.snd.room;
 
+import com.cdp.codpattern.adapter.forge.network.ModNetworkChannel;
+import com.cdp.codpattern.network.match.ModeRuntimeStatePacket;
 import com.cdp.codpattern.app.match.ModeRoomBackedMap;
 import com.cdp.codpattern.app.match.ModeRoomHandle;
 import com.cdp.codpattern.app.match.editor.ModeEndTeleportSupport;
@@ -65,6 +67,9 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public boolean isAttacker(ServerPlayer player) { return rounds.isAttacker(player); }
     public UUID matchGeneration() { return rounds.matchGeneration(); }
     public int currentRound() { return rounds.currentRound(); }
+    void syncRuntimeState(ServerPlayer viewer) {
+        ModNetworkChannel.sendToPlayer(new ModeRuntimeStatePacket(rounds.runtimeStateSnapshot(viewer)), viewer);
+    }
     public boolean isBombInteracting(UUID player) { return rounds.bomb.interacting(player); }
     public boolean isBombMovementBlocked(ServerPlayer player) { return rounds.bomb.movementBlocked(player); }
     public boolean isSpectatorControlled(ServerPlayer player) { return rounds.spectators.controlled(player); }

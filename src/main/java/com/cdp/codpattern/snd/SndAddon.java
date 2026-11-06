@@ -4,6 +4,7 @@ import com.cdp.codpattern.app.match.ModeModules;
 import com.cdp.codpattern.snd.c4.SndC4Content;
 import com.cdp.codpattern.snd.deploy.SndDeploymentTool;
 import com.cdp.codpattern.snd.network.SndBombNetwork;
+import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
 import com.cdp.codpattern.snd.network.SndSpectatorNetwork;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
@@ -21,6 +22,7 @@ public final class SndAddon {
         SndC4Content.register(FMLJavaModLoadingContext.get().getModEventBus());
         SndBombNetwork.register();
         SndSpectatorNetwork.register();
+        SndKillFeedNetwork.register();
         ModeModules.contribute(SndModeModule.INSTANCE);
     }
 }

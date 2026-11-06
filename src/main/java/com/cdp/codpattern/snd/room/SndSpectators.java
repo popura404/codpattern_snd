@@ -98,6 +98,13 @@ final class SndSpectators {
         return session == null ? Optional.empty() : Optional.of(snapshot(session));
     }
 
+    Optional<ServerPlayer> followedTeammate(ServerPlayer viewer) {
+        Session session = current(viewer);
+        if (session == null || session.stage != Stage.FOLLOW) return Optional.empty();
+        return eligible(viewer).stream().filter(target -> target == viewer.getCamera()
+                && target.getUUID().equals(session.target)).findFirst();
+    }
+
     void enforce(ServerPlayer player) {
         Session session = current(player);
         if (session != null) update(player, session);
@@ -157,7 +164,10 @@ final class SndSpectators {
         session.targetId = target.getId();
         immobilize(player);
         if (player.getCamera() != target) player.setCamera(target);
-        if (changed) send(player, session);
+        if (changed) {
+            send(player, session);
+            map.syncRuntimeState(player);
+        }
     }
 
     private void waitForTeammate(ServerPlayer player, Session session) {

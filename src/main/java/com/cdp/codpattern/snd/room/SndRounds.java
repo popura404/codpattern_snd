@@ -12,6 +12,7 @@ import com.cdp.codpattern.core.refit.AttachmentEditSessionManager;
 import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
 import com.cdp.codpattern.fpsmatch.room.CodTdmRoomManager;
 import com.cdp.codpattern.snd.SndMatchRules;
+import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
 import com.cdp.codpattern.snd.storage.SndDeployment;
 import com.mojang.logging.LogUtils;
 import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
@@ -117,6 +118,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         return true;
     }
     void beforeLeave(ServerPlayer player) {
+        if (generation != null) SndKillFeedNetwork.clear(player, roomId().encode());
         bomb.removePlayer(player);
         spectators.clear(player);
         if (AttachmentEditSessionManager.hasSession(player.getUUID()))
@@ -343,6 +345,10 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             bomb.removePlayer(victim);
             alive.remove(victim.getUUID());
             closeRefit(victim);
+            ServerPlayer feedKiller = ctx.killer().filter(p -> p != victim && map.checkGameHasPlayer(p)).orElse(null);
+            var feed = new SndKillFeedNetwork.Header(roomId().encode(), generation, round, victim.getUUID(),
+                    team(feedKiller == null ? victim : feedKiller), team(victim));
+            SndKillFeedNetwork.broadcast(feed, victim, feedKiller, members());
             spectators.beginDeath(victim, ctx.killer().filter(killer -> killer != victim)
                     .map(killer -> killer.getGameProfile().getName()).orElse(""));
             refresh();
@@ -368,6 +374,9 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 "role", ModePlayerValue.ofString(team(viewer).equals(attackers()) ? "attack" : "defend"),
                 "alive", ModePlayerValue.ofBoolean(alive.contains(viewer.getUUID())), "roundWinner", ModePlayerValue.ofString(winner)));
         values.put("roundReason", ModePlayerValue.ofString(roundReason));
+        values.put("team", ModePlayerValue.ofString(team(viewer)));
+        values.put("roundsToWin", ModePlayerValue.ofInt(rules == null ? 0 : rules.roundsToWin()));
+        spectators.followedTeammate(viewer).ifPresent(target -> SndObservedEquipment.add(target, values));
         bomb.addSnapshot(viewer, values);
         return new ModeRuntimeStateSnapshot(roomId().encode(), phase.name(), remainingTicks(), List.of(), values, List.of(), now());
     }

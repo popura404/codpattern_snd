@@ -1,9 +1,7 @@
 package com.cdp.codpattern.snd.room;
 
-import com.cdp.codpattern.adapter.forge.network.ModNetworkChannel;
 import com.cdp.codpattern.app.match.model.ModePlayerValue;
 import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
-import com.cdp.codpattern.network.match.ModeRuntimeStatePacket;
 import com.cdp.codpattern.snd.SndMatchRules;
 import com.cdp.codpattern.snd.c4.SndC4Content;
 import com.cdp.codpattern.snd.c4.SndC4Entity;
@@ -127,8 +125,7 @@ public final class SndBomb {
         ServerPlayer player = online(id);
         if (player != null) {
             lastPrompts.put(id, interactionPrompt(player));
-            map.roomHandle().runtimeStatePort().ifPresent(port ->
-                    ModNetworkChannel.sendToPlayer(new ModeRuntimeStatePacket(port.runtimeStateSnapshot(player)), player));
+            map.syncRuntimeState(player);
         }
     }
 
