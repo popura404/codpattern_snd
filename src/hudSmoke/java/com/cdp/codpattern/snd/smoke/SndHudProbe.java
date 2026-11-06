@@ -84,11 +84,12 @@ public final class SndHudProbe {
     private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
     private static final boolean ROUND_SUMMARY = Boolean.getBoolean("snd.hud.roundSummary");
     private static final boolean OPENING = Boolean.getBoolean("snd.hud.opening");
+    private static final boolean COMBAT = Boolean.getBoolean("snd.hud.combat");
     private static final SmokeStartVote startVote = new SmokeStartVote();
     private static final OpeningClientProbe opening = new OpeningClientProbe();
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
-    private enum Phase { TITLE, WORLD, LOBBY_COVER, START_VOTE, OPENING_FLOW, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
+    private enum Phase { TITLE, WORLD, LOBBY_COVER, START_VOTE, OPENING_FLOW, COMBAT_CHECK, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
         DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
@@ -137,7 +138,9 @@ public final class SndHudProbe {
         Minecraft mc = Minecraft.getInstance();
         try {
             ticks++;
-            check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(phase.ordinal() <= Phase.WORLD.ordinal() ? 210 : phase == Phase.OPENING_FLOW ? 90 : 40),
+            int timeout = phase.ordinal() <= Phase.WORLD.ordinal() ? 210 :
+                    phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK ? 90 : 40;
+            check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(timeout),
                     "Timed out at " + phase + " phase=" + roomPhase() + " score=" + score()
                             + " counts=" + (mc.player == null ? "-" : counts(mc.player)) + " target=" + value("equipmentTarget"));
             if (pending != null) {
@@ -187,7 +190,7 @@ public final class SndHudProbe {
                 case START_VOTE -> {
                     if (startVote.poll(mc, room(), peers, true, name -> capture(mc, name))) {
                         evidence.put("voteParticipants", peers.size() + 1);
-                        next(OPENING ? Phase.OPENING_FLOW : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
+                        next(COMBAT ? Phase.COMBAT_CHECK : OPENING ? Phase.OPENING_FLOW : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
                     }
                 }
                 case OPENING_FLOW -> {
@@ -626,7 +629,7 @@ public final class SndHudProbe {
         for (var p : List.of(local, mate, enemyA, enemyB)) {
             var data = BackpackConfigRepository.loadOrCreatePlayer(p.getUUID().toString(), ConfigPath.SERVERBACKPACK.getPath(server));
             var kit = new BackpackConfig.Backpack("HUD smoke");
-            kit.setItem_MAP("primary", p == mate ? BackpackConfig.itemDataP3 : BackpackConfig.itemDataP2);
+            kit.setItem_MAP("primary", p == mate || (COMBAT && p == enemyA) ? BackpackConfig.itemDataP3 : BackpackConfig.itemDataP2);
             kit.setItem_MAP("secondary", BackpackConfig.itemDataS2);
             kit.setItem_MAP("tactical", throwable("m67", p == mate ? 4 : 2));
             kit.setItem_MAP("lethal", throwable("smoke_grenade", p == mate ? 1 : 3));
@@ -709,6 +712,13 @@ public final class SndHudProbe {
     private static void leave() {
         ModNetworkChannel.sendToServer(new LeaveRoomPacket());
         next(Phase.EXIT);
+    }
+
+    static boolean waitingForCombatCheck() { return phase == Phase.COMBAT_CHECK; }
+    static List<ServerPlayer> combatPeers() { return List.copyOf(peers); }
+    static void completedCombatCheck(Map<String, Object> results, Throwable failure) {
+        evidence.put("combatCheck", results);
+        if (failure == null) leave(); else finish(Minecraft.getInstance(), failure);
     }
 
     private static void cleanup(MinecraftServer server) {

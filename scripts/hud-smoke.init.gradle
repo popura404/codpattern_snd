@@ -1,8 +1,10 @@
 // Isolated client fixture with the optional LR Tactical mod installed only for this HUD run.
 gradle.beforeProject { p ->
     p.afterEvaluate {
-        def smoke = p.sourceSets.create('sndHudSmoke') {
-            java.setSrcDirs([p.file('src/hudSmoke/java'), p.file('src/voteSmoke/java')])
+        def combat = p.hasProperty('hudSmokeCombat')
+        def smoke = p.sourceSets.create(combat ? 'sndCombatSmoke' : 'sndHudSmoke') {
+            java.setSrcDirs([p.file('src/hudSmoke/java'), p.file('src/voteSmoke/java')] +
+                    (combat ? [p.file('src/combatSmoke/java')] : []))
             compileClasspath = p.sourceSets.main.runtimeClasspath
             runtimeClasspath = output + compileClasspath
         }
@@ -19,6 +21,7 @@ gradle.beforeProject { p ->
         run.property 'snd.hud.stockGun', stockGun.toString()
         run.property 'snd.hud.roundSummary', p.hasProperty('hudSmokeRoundSummary').toString()
         run.property 'snd.hud.opening', p.hasProperty('hudSmokeOpening').toString()
+        run.property 'snd.hud.combat', combat.toString()
         run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280', '--height', (smallGunCard || stockGun) ? '480' : '720'
         run.mods.maybeCreate('codpattern_snd').source(smoke)
         def lrJar = p.file(p.findProperty('hudLrJar') ?:

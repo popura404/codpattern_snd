@@ -11,6 +11,7 @@ import com.cdp.codpattern.app.match.model.result.ModeOperationResult;
 import com.cdp.codpattern.app.match.port.ModeRoomEvictionPort;
 import com.cdp.codpattern.app.match.runtime.termination.ForceEndContext;
 import com.cdp.codpattern.app.match.runtime.termination.ModeForceEndHandler;
+import com.cdp.codpattern.app.match.runtime.termination.PlayerRecoveryExecutor;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.fpsmatch.room.CodTdmRoomManager;
 import com.cdp.codpattern.snd.SndAddon;
@@ -23,6 +24,7 @@ import com.phasetranscrystal.fpsmatch.core.map.BaseMap;
 import com.phasetranscrystal.fpsmatch.core.map.EndTeleportMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.scores.Team;
 import org.slf4j.Logger;
 
 import java.util.Optional;
@@ -34,6 +36,7 @@ import java.util.UUID;
 public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTeleportMap<SndMap>,
         ModeRoomEvictionPort, ModeForceEndHandler {
     public static final int TEAM_LIMIT = 6;
+    private static final String RESTORE_INVULNERABLE_ABILITY = "codpattern_snd:invulnerable_ability";
     private static final Logger LOGGER = LogUtils.getLogger();
     private final RoomId roomId;
     private final SndRoom room;
@@ -45,8 +48,8 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public SndMap(ServerLevel level, String mapName, AreaData area) {
         super(level, mapName, area, SndAddon.GAME_TYPE);
         roomId = RoomId.of(getGameType(), mapName);
-        addTeam("red", TEAM_LIMIT);
-        addTeam("blue", TEAM_LIMIT);
+        addTeam("red", TEAM_LIMIT).getPlayerTeam().setNameTagVisibility(Team.Visibility.HIDE_FOR_OTHER_TEAMS);
+        addTeam("blue", TEAM_LIMIT).getPlayerTeam().setNameTagVisibility(Team.Visibility.HIDE_FOR_OTHER_TEAMS);
         rounds = new SndRounds(this);
         room = new SndRoom(this);
         handle = ModeRoomHandle.builder(roomId, room, room)
@@ -65,6 +68,7 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public boolean isPreparing() { return rounds.preparing(); }
     public boolean isActiveCombat() { return rounds.activeCombat(); }
     public boolean isAliveParticipant(UUID id) { return rounds.canFight(id); }
+    public boolean canReceiveDamage(ServerPlayer victim, ServerPlayer attacker) { return rounds.canReceiveDamage(victim, attacker); }
     public boolean isAttacker(ServerPlayer player) { return rounds.isAttacker(player); }
     public UUID matchGeneration() { return rounds.matchGeneration(); }
     public int currentRound() { return rounds.currentRound(); }
@@ -141,6 +145,15 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
 
     void admit(String team, ServerPlayer player) {
         super.join(team, player);
+        // The core captures Entity.Invulnerable but not a custom ability that survives entering Adventure.
+        if (checkGameHasPlayer(player) && player.getAbilities().invulnerable)
+            termination().registerCustom(player, RESTORE_INVULNERABLE_ABILITY, "true");
+    }
+    public static void registerPlayerRecovery() {
+        PlayerRecoveryExecutor.register(RESTORE_INVULNERABLE_ABILITY, (player, saved) -> {
+            player.getAbilities().invulnerable = Boolean.parseBoolean(saved);
+            player.onUpdateAbilities();
+        });
     }
 
     @Override

@@ -6,6 +6,7 @@ import com.cdp.codpattern.snd.deploy.SndDeploymentTool;
 import com.cdp.codpattern.snd.network.SndBombNetwork;
 import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
 import com.cdp.codpattern.snd.network.SndSpectatorNetwork;
+import com.cdp.codpattern.snd.room.SndMap;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
@@ -17,6 +18,7 @@ public final class SndAddon {
     public static final String GAME_TYPE = "searchanddestroy";
 
     public SndAddon() {
+        SndMap.registerPlayerRecovery();
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, SndMatchRules.SPEC);
         SndDeploymentTool.register(FMLJavaModLoadingContext.get().getModEventBus());
         SndC4Content.register(FMLJavaModLoadingContext.get().getModEventBus());

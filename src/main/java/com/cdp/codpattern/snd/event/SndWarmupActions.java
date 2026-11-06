@@ -9,6 +9,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
@@ -107,7 +108,20 @@ public final class SndWarmupActions {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void damage(LivingAttackEvent event) {
-        if (blocked(event.getEntity()) || blocked(event.getSource().getEntity())) event.setCanceled(true);
+        ServerPlayer attacker = playerAttacker(event.getSource());
+        if (blocked(attacker)) { event.setCanceled(true); return; }
+        // LivingHurtEvent is too late: a blocked hit there still starts vanilla's hurt cooldown.
+        if (event.getEntity() instanceof ServerPlayer victim && FPSMCore.initialized()
+                && FPSMCore.getInstance().getMapByPlayerWithSpec(victim).orElse(null) instanceof SndMap room
+                && !room.canReceiveDamage(victim, attacker)) event.setCanceled(true);
+    }
+
+    private static ServerPlayer playerAttacker(DamageSource source) {
+        if (source.getEntity() instanceof ServerPlayer owner) return owner;
+        if (source.getDirectEntity() instanceof ServerPlayer direct) return direct;
+        if (source.getEntity() instanceof Projectile shot && shot.getOwner() instanceof ServerPlayer owner) return owner;
+        if (source.getDirectEntity() instanceof Projectile shot && shot.getOwner() instanceof ServerPlayer owner) return owner;
+        return null;
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)

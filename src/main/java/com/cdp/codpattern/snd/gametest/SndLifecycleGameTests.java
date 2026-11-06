@@ -53,6 +53,80 @@ import java.util.UUID;
 public final class SndLifecycleGameTests {
     private SndLifecycleGameTests() { }
 
+    @GameTest(template = "empty", batch = "snd_two_way_damage", timeoutTicks = 650)
+    public static void liveOpponentsCanDamageEachOtherBeforeAndAfterSpectating(GameTestHelper helper) throws Exception {
+        var run = new Run(helper);
+        var server = helper.getLevel().getServer();
+        boolean originalPvp = server.isPvpAllowed();
+        try {
+            server.setPvpAllowed(true); // Vanilla's isolated GameTestServer does not initialize the dedicated PVP option.
+            run.prepareBackpacks();
+            for (int i = 1; i < run.players.size(); i++) {
+                var spot = run.home.offset(0, 0, i);
+                run.players.get(i).moveTo(spot.getX() + .5, spot.getY(), spot.getZ() + .5);
+            }
+            run.red.setInvulnerable(true);
+            run.late.setGameMode(GameType.ADVENTURE);
+            run.late.getAbilities().invulnerable = true;
+            run.join(run.red, "red");
+            run.join(run.blue, "blue");
+            run.join(run.late, "blue");
+            run.players.forEach(p -> run.ready(p, true));
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ROUND_RESULT", 1),
+                    () -> SndTestRules.unanimousStart(run.map, run.players));
+            int[] stage = {0};
+            long[] firstHits = {0};
+            float[] initialLoss = new float[3];
+            helper.onEachTick(() -> {
+                if (run.closed) return;
+                try {
+                    if (stage[0] == 0 && run.phase().equals("PLAYING")) {
+                        initialLoss[0] = hit(run.red, run.blue);
+                        initialLoss[1] = hit(run.blue, run.red);
+                        initialLoss[2] = hit(run.red, run.late);
+                        firstHits[0] = helper.getTick();
+                        stage[0]++;
+                    } else if (stage[0] == 1 && helper.getTick() - firstHits[0] >= 22) {
+                        // A rejected friendly hit must not consume the victim's next enemy hit.
+                        float friendly = hit(run.late, run.blue);
+                        float followup = hit(run.red, run.blue);
+                        helper.assertTrue(initialLoss[0] > 0 && initialLoss[1] > 0 && initialLoss[2] > 0
+                                        && friendly == 0 && followup > 0,
+                                "Actual HP lost red→blue=" + initialLoss[0] + ", blue→red=" + initialLoss[1]
+                                        + ", red→ability-protected blue=" + initialLoss[2] + ", friendly=" + friendly
+                                        + ", red→blue immediately after friendly=" + followup);
+                        run.kill(run.red);
+                        helper.assertTrue(run.red.isSpectator(), "Eliminated participant did not enter spectator mode");
+                        stage[0]++;
+                    } else if (stage[0] == 2 && run.integer("round") == 2 && run.phase().equals("PLAYING")) {
+                        helper.assertTrue(!run.red.isSpectator() && hit(run.red, run.blue) > 0 && hit(run.blue, run.red) > 0,
+                                "Returning from spectator must restore two-way combat");
+                        run.leave(run.red);
+                        run.leave(run.late);
+                        helper.assertTrue(run.red.isInvulnerable() && run.late.getAbilities().invulnerable,
+                                "Room exit must restore each player's original protection");
+                        run.cleanup();
+                        server.setPvpAllowed(originalPvp);
+                        helper.succeed();
+                    }
+                    helper.assertTrue(helper.getTick() < 640, "Damage fixture stalled at stage " + stage[0]);
+                } catch (RuntimeException | Error failure) {
+                    try { run.cleanup(); } finally { server.setPvpAllowed(originalPvp); }
+                    throw failure;
+                }
+            });
+        } catch (RuntimeException | Error failure) {
+            try { run.cleanup(); } finally { server.setPvpAllowed(originalPvp); }
+            throw failure;
+        }
+    }
+
+    private static float hit(ServerPlayer attacker, ServerPlayer victim) {
+        float before = victim.getHealth();
+        victim.hurt(victim.damageSources().playerAttack(attacker), 3.0F);
+        return before - victim.getHealth();
+    }
+
     @GameTest(template = "empty", batch = "snd_solo_start_vote", timeoutTicks = 660)
     public static void startVotesRequireConsentAndAllowSoloRounds(GameTestHelper helper) throws Exception {
         var run = new Run(helper);

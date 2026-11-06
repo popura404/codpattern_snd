@@ -237,6 +237,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             ThrowableInventoryService.abortSession(p, true);
             p.setCamera(p);
             p.setGameMode(GameType.ADVENTURE);
+            if (p.gameMode.getGameModeForPlayer() != GameType.ADVENTURE)
+                throw new IllegalStateException("Cannot prepare a spectator for combat: " + p.getScoreboardName());
             p.stopRiding();
             if (!map.teleportToPoint(p, entry.getValue())) throw new IllegalStateException("Spawn became unavailable");
             p.setHealth(p.getMaxHealth());
@@ -260,6 +262,12 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             map.termination().registerRoundInventory(p);
             BackpackDistributor.distributeBackpackItemsSilently(p);
             WarmupMovementLockService.unlock(p);
+            // These are separate vanilla checks before room damage callbacks. Combatants must pass both.
+            p.setInvulnerable(false);
+            if (p.getAbilities().invulnerable) {
+                p.getAbilities().invulnerable = false;
+                p.onUpdateAbilities();
+            }
             alive.add(p.getUUID());
         }
         // Freeze the number of lives issued. A disconnect costs a life but keeps its HUD slot.
@@ -387,12 +395,12 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         clearReady();
         phase(Phase.WAITING, 0);
     }
+    boolean canReceiveDamage(ServerPlayer victim, ServerPlayer attacker) {
+        return waiting() || (canFight(victim.getUUID()) && (attacker == null
+                || (canFight(attacker.getUUID()) && !team(attacker).equals(team(victim)))));
+    }
     @Override public DamageDecision onPlayerHurt(ServerPlayer victim, DamageContext ctx) {
-        if (waiting()) return DamageDecision.passThrough();
-        if (!canFight(victim.getUUID())) return DamageDecision.cancel();
-        if (ctx.attacker().filter(p -> !canFight(p.getUUID()) || team(p).equals(team(victim))).isPresent())
-            return DamageDecision.cancel();
-        return DamageDecision.passThrough();
+        return canReceiveDamage(victim, ctx.attacker().orElse(null)) ? DamageDecision.passThrough() : DamageDecision.cancel();
     }
     @Override public DeathDecision onPlayerDeath(ServerPlayer victim, DeathContext ctx) {
         if (waiting() || !currentMatch()) return DeathDecision.passThrough();

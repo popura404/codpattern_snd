@@ -161,7 +161,8 @@ public final class SndRoundHud {
             gui.fill(x - 1, barY - 1, x + barWidth + 1, barY + 3, 0x99000000);
             gui.fill(x, barY, x + barWidth, barY + 2, -1);
             float ratio = Mth.clamp(subject.getHealth() / Math.max(1F, subject.getMaxHealth()), 0, 1);
-            gui.fill(x, barY, x + Math.round(barWidth * ratio), barY + 2, 0xFFE53935);
+            int fill = subject.getHealth() > 0 ? Math.max(1, Math.round(barWidth * ratio)) : 0;
+            if (fill > 0) gui.fill(x, barY, x + fill, barY + 2, 0xFFE53935);
             String watching = Component.translatable("hud.codpattern_snd.spectating").getString();
             gui.drawString(mc.font, watching, x, textY, accent, true);
             int offset = mc.font.width(watching) + 5;
