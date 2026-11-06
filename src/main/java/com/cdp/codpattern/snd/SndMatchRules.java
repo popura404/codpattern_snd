@@ -1,5 +1,6 @@
 package com.cdp.codpattern.snd;
 
+import com.cdp.codpattern.app.tdm.service.PhaseStateMachine;
 import net.minecraftforge.common.ForgeConfigSpec;
 
 /** The room takes one rules snapshot per match, including all of its rounds. */
@@ -25,7 +26,8 @@ public record SndMatchRules(int firstWarmupTicks, int warmupTicks, int actionTic
         ACTION = builder.defineInRange("actionSeconds", 120, 1, 1800);
         ROUND_RESULT = builder.comment("Time to display the round result before the next round's preparation.")
                 .defineInRange("roundResultSeconds", 3, 1, 120);
-        MATCH_RESULT = builder.defineInRange("matchResultSeconds", 5, 1, 120);
+        MATCH_RESULT = builder.comment("Total time for all three final match result pages.")
+                .defineInRange("matchResultSeconds", PhaseStateMachine.END_PHASE_TOTAL_TICKS / 20, 1, 120);
         WINS = builder.defineInRange("roundsToWin", 6, 1, 30);
         PLANT = builder.defineInRange("plantSeconds", 5, 1, 120);
         DEFUSE = builder.defineInRange("defuseSeconds", 5, 1, 120);

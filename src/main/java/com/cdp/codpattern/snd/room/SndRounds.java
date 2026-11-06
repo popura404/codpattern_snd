@@ -43,6 +43,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     final SndBomb bomb;
     final SndSpectators spectators;
     final SndStartVote vote;
+    final SndMatchStats stats = new SndMatchStats();
     private final Map<UUID, Boolean> readyFlags = new HashMap<>();
     private final DefaultReadyStateService ready;
     private final Set<UUID> roundPlayers = new LinkedHashSet<>();
@@ -78,6 +79,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     @Override public String modeDisplayNameKey() { return "mode.codpattern_snd.name"; }
     boolean waiting() { return phase == Phase.WAITING; }
     boolean playing() { return phase == Phase.PLAYING; }
+    boolean ended() { return phase == Phase.ENDED; }
     boolean preparing() { return phase == Phase.COUNTDOWN || phase == Phase.WARMUP; }
     boolean activeCombat() { return playing() && currentMatch(); }
     boolean isAttacker(ServerPlayer player) { return player != null && team(player).equals(attackers()); }
@@ -123,7 +125,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         phase = value;
         deadline = ticks == 0 ? 0 : now() + ticks;
         refresh();
-        if (value == Phase.ROUND_END || previous == Phase.ROUND_END || value == Phase.COUNTDOWN
+        if (value == Phase.ENDED || previous == Phase.ENDED || value == Phase.ROUND_END || previous == Phase.ROUND_END || value == Phase.COUNTDOWN
                 || previous == Phase.COUNTDOWN || (previous == Phase.WARMUP && value == Phase.WAITING))
             members().forEach(map::syncRuntimeState);
     }
@@ -167,6 +169,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     private void removeFromCombat(UUID id) {
         alive.remove(id);
+        stats.endStreak(id);
         CombatRegenService.clearPlayerCooldown(combatRegenCooldowns, id);
     }
 
@@ -277,6 +280,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 p.onUpdateAbilities();
             }
             alive.add(p.getUUID());
+            stats.enterRound(p, team(p));
         }
         // Freeze the number of lives issued. A disconnect costs a life but keeps its HUD slot.
         redTotal = aliveCount("red", participants);
@@ -394,6 +398,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         }
         generation = null;
         rules = null;
+        stats.clear();
         winner = "";
         roundReason = "";
         redScore = blueScore = round = 0;
@@ -422,6 +427,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             removeFromCombat(victim.getUUID());
             closeRefit(victim);
             ServerPlayer feedKiller = ctx.killer().filter(p -> p != victim && map.checkGameHasPlayer(p)).orElse(null);
+            stats.recordDeath(victim, feedKiller);
             SndKillFeedNetwork.broadcast(roomId().encode(), generation, round, victim, feedKiller, members(), this::team);
             spectators.beginDeath(victim, ctx.killer().filter(killer -> killer != victim)
                     .map(killer -> killer.getGameProfile().getName()).orElse(""));
@@ -451,6 +457,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         values.put("blueTotal", ModePlayerValue.ofInt(blueTotal));
         values.put("roundReason", ModePlayerValue.ofString(roundReason));
         if (phase == Phase.ROUND_END) values.put("roundResultTicks", ModePlayerValue.ofInt(rules.roundResultTicks()));
+        if (ended()) values.put("matchResultTicks", ModePlayerValue.ofInt(rules.matchResultTicks()));
         values.put("switchSidesNextRound", ModePlayerValue.ofBoolean(phase == Phase.ROUND_END
                 && !attackers().equals(attackers(round + 1))));
         values.put("team", ModePlayerValue.ofString(team(viewer)));

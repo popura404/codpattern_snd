@@ -18,7 +18,7 @@ import org.lwjgl.opengl.GL11;
 
 import java.util.Optional;
 
-/** A single page of the endgame presentation, timed to this round's result phase. */
+/** The round and match results share the same HUD layer above the death camera. */
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, value = Dist.CLIENT)
 public final class SndRoundResultHud {
     private static final int FADE_TICKS = 12;
@@ -30,8 +30,11 @@ public final class SndRoundResultHud {
     public static Optional<ModeRuntimeStateSnapshot> activeResult() {
         Minecraft mc = Minecraft.getInstance();
         var state = mc.player == null || mc.level == null ? null :
-                SndBombClientInput.snapshot().filter(snapshot -> "ROUND_END".equals(snapshot.phaseKey())).orElse(null);
+                SndBombClientInput.snapshot().filter(snapshot -> "ROUND_END".equals(snapshot.phaseKey())
+                        || "ENDED".equals(snapshot.phaseKey())).orElse(null);
         if (clockSnapshot != state) {
+            if (clockSnapshot != null && "ENDED".equals(clockSnapshot.phaseKey()) && state == null)
+                SndMatchResultHud.clearModels();
             clockSnapshot = state;
             if (state != null) receivedAtTick = mc.player.tickCount;
         }
@@ -52,13 +55,19 @@ public final class SndRoundResultHud {
         if (visibleResult().isPresent()) event.setCanceled(true);
     }
 
+    static float remaining(ModeRuntimeStateSnapshot state, float partialTick) {
+        float sinceSnapshot = Math.max(0F, Minecraft.getInstance().player.tickCount - receivedAtTick + partialTick);
+        return Math.max(0F, state.remainingTimeTicks() - sinceSnapshot);
+    }
+
     public static void render(ModeRuntimeStateSnapshot state, float partialTick) {
+        if ("ENDED".equals(state.phaseKey())) {
+            SndMatchResultHud.render(state, partialTick);
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
-        // Interpolate only between server updates. Each snapshot supplies the remaining time for
-        // the same page, independent of the client's dimension clock and when the viewer joined.
         int duration = Math.max(1, SndBombClientInput.number(state, "roundResultTicks", state.remainingTimeTicks() + FADE_TICKS));
-        float sinceSnapshot = Math.max(0F, (mc.player.tickCount - receivedAtTick) + partialTick);
-        float remaining = Mth.clamp(state.remainingTimeTicks() - sinceSnapshot, 0F, duration);
+        float remaining = Math.min(duration, remaining(state, partialTick));
         float fadeTicks = Math.min(FADE_TICKS, duration / 3F);
         float fade = Mth.clamp(Math.min(duration - remaining, remaining) / fadeTicks, 0F, 1F);
         int alpha = Math.round(255F * fade * fade * (3F - 2F * fade));

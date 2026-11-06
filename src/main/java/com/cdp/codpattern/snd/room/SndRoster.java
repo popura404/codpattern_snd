@@ -22,6 +22,7 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
         RoomRosterSyncCoordinator.Publisher<ServerPlayer> {
     private final SndMap map;
     private final RoomRosterSyncCoordinator<ServerPlayer> sync;
+    private Map<String, List<PlayerInfo>> finalRoster;
 
     SndRoster(SndMap map) {
         this.map = map;
@@ -29,7 +30,17 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
                 RoomRosterSyncCoordinator.Settings.deltaEnabled(500, 2000), System::currentTimeMillis);
     }
 
-    void sync() { sync.synchronize(true); }
+    void sync() {
+        if (map.rounds.ended() && finalRoster == null) {
+            finalRoster = map.rounds.stats.finalRoster(liveRoster());
+            sync.broadcastFullSnapshot();
+        } else if (!map.rounds.ended() && finalRoster != null) {
+            finalRoster = null;
+            sync.broadcastFullSnapshot();
+        } else {
+            sync.synchronize(true);
+        }
+    }
     @Override public void requestRosterResync(ServerPlayer player) { sync.requestResync(player); }
     @Override public void requestRosterPreview(ServerPlayer player) { sync.requestPreview(player); }
     @Override public String roomKey() { return map.roomId().encode(); }
@@ -38,6 +49,10 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
 
     @Override
     public Map<String, List<PlayerInfo>> rosterSnapshot() {
+        return finalRoster == null ? liveRoster() : finalRoster;
+    }
+
+    private Map<String, List<PlayerInfo>> liveRoster() {
         var teams = map.getMapTeams().getTeams().stream()
                 .map(team -> new TeamPlayerSnapshotService.TeamRoster(team.name, team.getPlayerList())).toList();
         var players = map.getServerLevel().getServer().getPlayerList();

@@ -1,6 +1,6 @@
 # CodPattern 搜索与摧毁附属
 
-当前版本 **0.7.4b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
+当前版本 **0.7.5b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
 
 ## 试玩
 
@@ -57,9 +57,17 @@ A/B 包区有带距离的半透明世界标记，会随本回合攻守显示「�
 .\gradlew.bat runGameTestServer
 ```
 
-发行文件为 `build/libs/codpattern-snd-0.7.4b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
+发行文件为 `build/libs/codpattern-snd-0.7.5b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
 
 C4 专项 GameTest 可使用 `-I scripts/c4-check.init.gradle`，其测试世界与历史验收隔离。正式包验证脚本为 `scripts/run-production-smoke.py`，会核验版本、SHA256、资源及测试数量。实机探针保存在 `src/clientSmoke`，通过 `scripts/c4-smoke.init.gradle` 单独加载，不会打入发行包；准备脚本只复制已有、已关闭且通过部署仪配置的测试世界，不使用命令行部署地图。
+
+## 0.7.5b 整场结算
+
+决胜回合结束后依次显示本队胜负和双方最终胜局数、胜队 MVP 与败队 SVP，以及双方出场队员的击杀、阵亡和最高连杀。最佳队员优先看 K/D，再比较击杀和最高连杀。此前出场后离房的队员也计入全场战绩。三页结束后自动返回候场。
+
+新世界的 `[match].matchResultSeconds` 默认为 15 秒，每页 5 秒。已有世界沿用当前配置，三页按配置总时长均分。
+
+红方胜利和蓝方阵亡后看到失败的实机记录分别在 `build/match-result-final-red-075b/` 与 `build/match-result-075b-blue/`。两次 2v2 测试都打完三个回合，以红方 2:1 结束并返回候场。正式发行包通过 17 项服务端 GameTest，见 `build/production-smoke/run-match-result-final-075b/result.json`。
 
 ## 0.7.4b 阵亡提示音
 

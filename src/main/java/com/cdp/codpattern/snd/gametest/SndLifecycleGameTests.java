@@ -9,6 +9,7 @@ import com.cdp.codpattern.config.backpack.BackpackConfig;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.config.path.ConfigPath;
 import com.cdp.codpattern.core.refit.AttachmentEditSessionManager;
+import com.cdp.codpattern.fpsmatch.room.PlayerInfo;
 import com.cdp.codpattern.snd.SndMatchRules;
 import com.cdp.codpattern.snd.room.SndMap;
 import com.cdp.codpattern.snd.storage.SndDeployment;
@@ -24,9 +25,11 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -44,6 +47,7 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -833,7 +837,9 @@ public final class SndLifecycleGameTests {
                     helper.assertTrue(blue.isSpectator() && integer("blueAlive") == 0, "Rejoining restored a consumed round life");
                 } else {
                     helper.assertTrue(blue.getCamera() == blue, "Death must retain its fixed camera until the black-screen transition");
-                    kill(late);
+                    // One environmental death and a departure before the decisive result.
+                    kill(late, round == 2 ? late.damageSources().generic() : late.damageSources().playerAttack(red));
+                    if (round == 6) leave(late);
                 }
                 kill(blue); // duplicate death events cannot produce another result
                 observedRound = round;
@@ -861,6 +867,8 @@ public final class SndLifecycleGameTests {
                         "Six wins must finish the match");
                 helper.assertTrue(resultRound == 5 && text("switchSidesNextRound").equals("false"),
                         "A decisive sixth round must show the final result with no next-round notice");
+                helper.assertTrue(integer("matchResultTicks") == 20, "The final pages must respect this match's one-second rule");
+                verifyFinalRoster();
                 helper.assertTrue(redPackets.stream().filter(ClientboundSetTitleTextPacket.class::isInstance).count() == 1,
                         "Six rounds of one match must send the opening title only once");
                 endedObserved = true;
@@ -871,9 +879,11 @@ public final class SndLifecycleGameTests {
         void waitForNormalRecovery() {
             if (!phase().equals("WAITING")) return;
             helper.assertTrue(endedObserved && integer("round") == 0 && integer("redScore") == 0, "Normal completion must reset state");
-            helper.assertTrue(map.deletionMembers().size() == 3, "Normal end retains room membership");
-            for (var player : players) assertRecovered(player, true);
+            helper.assertTrue(map.deletionMembers().size() == 2, "Normal end retains both remaining room members");
+            assertRecovered(red, true);
+            assertRecovered(blue, true);
             helper.assertTrue(!termination.hasLease(map.roomId()), "Normal completion releases lease");
+            join(late, "blue");
             map.startGame();
             helper.assertTrue(phase().equals("WAITING"), "Cleared readiness must prevent automatic rematch");
             players.forEach(p -> ready(p, true));
@@ -940,9 +950,41 @@ public final class SndLifecycleGameTests {
             helper.succeed();
         }
 
+        void verifyFinalRoster() {
+            int packets = redPackets.size();
+            map.roomHandle().rosterPort().orElseThrow().requestRosterResync(red);
+            helper.assertTrue(redPackets.size() == packets + 1, "Expected a full final roster on resync");
+            var data = ((ClientboundCustomPayloadPacket) redPackets.get(packets)).getData();
+            try {
+                data.readVarInt(); // Forge discriminator
+                helper.assertTrue(data.readUtf().equals(map.roomId().encode()), "Wrong final roster room");
+                data.readInt(); // roster version
+                int teams = data.readInt();
+                Map<UUID, PlayerInfo> rows = new HashMap<>();
+                for (int i = 0; i < teams; i++) {
+                    String team = data.readUtf();
+                    for (int remaining = data.readInt(); remaining > 0; remaining--) {
+                        var row = PlayerInfo.read(data);
+                        helper.assertTrue(team.equals(row.uuid().equals(red.getUUID()) ? "red" : "blue"), "Wrong final team");
+                        rows.put(row.uuid(), row);
+                    }
+                }
+                helper.assertTrue(rows.size() == 3 && rows.containsKey(late.getUUID()), "Missing a departed combatant");
+                var winner = rows.get(red.getUUID());
+                helper.assertTrue(winner.kills() == 10 && winner.deaths() == 0 && winner.maxKillStreak() == 10,
+                        "Expected ten enemy eliminations across six rounds, got " + winner);
+                helper.assertTrue(rows.get(blue.getUUID()).deaths() == 6 && rows.get(late.getUUID()).deaths() == 5,
+                        "Duplicate, environmental or rejoined/departed player deaths were miscounted: " + rows);
+            } finally { data.release(); }
+        }
+
         void kill(ServerPlayer player) {
+            kill(player, player.damageSources().playerAttack(red));
+        }
+
+        void kill(ServerPlayer player, DamageSource source) {
             player.setHealth(0);
-            var event = new LivingDeathEvent(player, player.damageSources().playerAttack(red));
+            var event = new LivingDeathEvent(player, source);
             MinecraftForge.EVENT_BUS.post(event);
             helper.assertTrue(event.isCanceled() && player.getHealth() == player.getMaxHealth() && player.isSpectator(),
                     "Death route must restore health and spectate without vanilla respawn");

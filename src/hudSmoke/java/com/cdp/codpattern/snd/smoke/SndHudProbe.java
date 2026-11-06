@@ -83,14 +83,16 @@ public final class SndHudProbe {
     private static final boolean SMALL_GUN = Boolean.getBoolean("snd.hud.smallGunCard");
     private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
     private static final boolean ROUND_SUMMARY = Boolean.getBoolean("snd.hud.roundSummary");
+    private static final boolean FINAL_RESULT = Boolean.getBoolean("snd.hud.finalResult");
     private static final boolean OPENING = Boolean.getBoolean("snd.hud.opening");
     private static final boolean COMBAT = Boolean.getBoolean("snd.hud.combat");
     private static final SmokeStartVote startVote = new SmokeStartVote();
     private static final OpeningClientProbe opening = new OpeningClientProbe();
+    private static final FinalResultClientProbe finalResult = new FinalResultClientProbe();
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
     private enum Phase { TITLE, WORLD, LOBBY_COVER, START_VOTE, OPENING_FLOW, COMBAT_CHECK, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
-        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, EXIT, DONE }
+        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, FINAL_RESULT, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
     private static long entered = System.nanoTime();
@@ -143,7 +145,7 @@ public final class SndHudProbe {
         try {
             ticks++;
             int timeout = phase.ordinal() <= Phase.WORLD.ordinal() ? 210 :
-                    phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK ? 90 : 40;
+                    phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK || phase == Phase.FINAL_RESULT ? 90 : 40;
             check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(timeout),
                     "Timed out at " + phase + " phase=" + roomPhase() + " score=" + score()
                             + " counts=" + (mc.player == null ? "-" : counts(mc.player)) + " target=" + value("equipmentTarget"));
@@ -194,8 +196,12 @@ public final class SndHudProbe {
                 case START_VOTE -> {
                     if (startVote.poll(mc, room(), peers, true, name -> capture(mc, name))) {
                         evidence.put("voteParticipants", peers.size() + 1);
-                        next(COMBAT ? Phase.COMBAT_CHECK : OPENING ? Phase.OPENING_FLOW : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
+                        next(COMBAT ? Phase.COMBAT_CHECK : OPENING ? Phase.OPENING_FLOW : FINAL_RESULT ? Phase.FINAL_RESULT
+                                : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
                     }
+                }
+                case FINAL_RESULT -> {
+                    if (finalResult.tick(mc, room(), peers, evidence)) leave();
                 }
                 case OPENING_FLOW -> {
                     if (opening.tick(mc, room(), peers, name -> capture(mc, name), evidence)) leave();
@@ -498,6 +504,12 @@ public final class SndHudProbe {
 
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (phase == Phase.FINAL_RESULT && event.phase == TickEvent.Phase.END) {
+            var mc = Minecraft.getInstance();
+            try { finalResult.frame(mc, peers, evidence); }
+            catch (Exception error) { finish(mc, error); }
+            return;
+        }
         if (phase == Phase.PLANTED && event.phase == TickEvent.Phase.END && ticks >= 8
                 && plantedPulseTicks.size() < PLANTED_PULSE_FRAMES) {
             var mc = Minecraft.getInstance();
@@ -729,7 +741,7 @@ public final class SndHudProbe {
         throw new IllegalStateException("Missing online player lookup");
     }
 
-    private static void eliminate(ServerPlayer victim, ServerPlayer killer) {
+    static void eliminate(ServerPlayer victim, ServerPlayer killer) {
         victim.setHealth(0);
         check(MinecraftForge.EVENT_BUS.post(new LivingDeathEvent(victim, killer == null ? victim.damageSources().fall()
                 : victim.damageSources().playerAttack(killer))), "Death did not route through the room");
@@ -788,7 +800,7 @@ public final class SndHudProbe {
     private static List<Integer> counts(Player p) { return List.of(ThrowableInventoryService.getDisplayStack(p, 0).getCount(), ThrowableInventoryService.getDisplayStack(p, 1).getCount()); }
     private static SndMap room() { return (SndMap) FPSMCore.getInstance().getMapByTypeWithName(SndAddon.GAME_TYPE, "snd-ui-smoke").orElseThrow(); }
     private static ServerPlayer real(Minecraft mc) { return mc.getSingleplayerServer().getPlayerList().getPlayer(realId); }
-    private static void server(Minecraft mc, Runnable action) { pending = CompletableFuture.runAsync(action, mc.getSingleplayerServer()); }
+    static void server(Minecraft mc, Runnable action) { pending = CompletableFuture.runAsync(action, mc.getSingleplayerServer()); }
     private static void move(ServerPlayer p, double x, double z, float yaw) { p.teleportTo(p.serverLevel(), x, 80, z, yaw, 0); p.setDeltaMovement(0, 0, 0); p.setOnGround(true); }
     private static ModeRuntimeStateSnapshot snapshot() { return ClientModeRuntimeState.snapshot(ROOM).orElse(null); }
     private static String value(String key) { var s = snapshot(); return s == null ? "" : SndBombClientInput.value(s, key, ""); }
@@ -828,7 +840,7 @@ public final class SndHudProbe {
         lastAnimationFrame = now;
         if (animationComplete) evidence.put("animation", Map.of("frames", animationFrames, "elapsedMs", elapsed));
     }
-    private static void recordSummaryScene(Minecraft mc, String name, boolean visible) throws Exception {
+    static void recordSummaryScene(Minecraft mc, String name, boolean visible) throws Exception {
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             Path path = resultPath().getParent().resolve("screenshots/snd-hud-" + name + ".png");
             Files.createDirectories(path.getParent());

@@ -36,6 +36,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -769,7 +770,7 @@ public final class SndBombGameTests {
             a = home.offset(3, 0, 7);
             b = home.offset(9, 0, 7);
             for (int x = -3; x <= 14; x++) for (int z = -3; z <= 14; z++) {
-                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.SEA_LANTERN.defaultBlockState());
                 if (x == -3 || x == 14 || z == -3 || z == 14)
                     for (int y = -1; y <= 4; y++) level.setBlockAndUpdate(home.offset(x, y, z), Blocks.STONE.defaultBlockState());
             }
@@ -780,6 +781,8 @@ public final class SndBombGameTests {
             }
             map = new SndMap(level, "snd-bomb-" + UUID.randomUUID().toString().substring(0, 8),
                     new AreaData(home.offset(-2, -1, -2), home.offset(13, 3, 13)));
+            // Keep mobs from the copied world from occupying the single spawn used by each team.
+            level.getEntitiesOfClass(Mob.class, map.getMapArea().getBlockInclusiveAABB()).forEach(Entity::discard);
             map.replaceDeployment(new SndDeployment(List.of(point(home.offset(1, 0, 2))), List.of(point(home.offset(11, 0, 2))),
                     Optional.of(point(pickup)), Optional.of(new AreaData(a.offset(-1, 0, -1), a.offset(1, 2, 1))),
                     Optional.of(new AreaData(b.offset(-1, 0, -1), b.offset(1, 2, 1))), Optional.of(point(home.offset(6, 0, 11)))));

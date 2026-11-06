@@ -20,6 +20,7 @@ gradle.beforeProject { p ->
         run.property 'snd.hud.smallGunCard', smallGunCard.toString()
         run.property 'snd.hud.stockGun', stockGun.toString()
         run.property 'snd.hud.roundSummary', p.hasProperty('hudSmokeRoundSummary').toString()
+        run.property 'snd.hud.finalResult', p.hasProperty('hudSmokeFinalResult').toString()
         run.property 'snd.hud.opening', p.hasProperty('hudSmokeOpening').toString()
         run.property 'snd.hud.combat', combat.toString()
         run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280', '--height', (smallGunCard || stockGun) ? '480' : '720'
