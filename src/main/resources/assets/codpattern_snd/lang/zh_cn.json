@@ -111,7 +111,6 @@
   "team.codpattern_snd.blue.short": "特别小组",
   "hud.codpattern_snd.round": "第 %s 回合 · %s",
   "hud.codpattern_snd.round_wins": "胜局 · 先胜 %s 局",
-  "hud.codpattern_snd.team_alive": "%s · %s 人存活",
   "hud.codpattern_snd.team_role": "%s · %s",
   "hud.codpattern_snd.phase.warmup": "准备",
   "hud.codpattern_snd.phase.playing": "行动",

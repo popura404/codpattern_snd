@@ -11,6 +11,7 @@ gradle.beforeProject { p ->
         run.workingDirectory dir
         run.property 'snd.hud.smoke', 'true'
         run.property 'snd.hud.result', new File(dir, 'result.json').absolutePath
+        run.property 'snd.hud.team', p.findProperty('hudSmokeTeam') ?: 'red'
         run.args '--width', '1280', '--height', '720'
         run.mods.maybeCreate('codpattern_snd').source(smoke)
         def lrJar = p.file(p.findProperty('hudLrJar') ?:

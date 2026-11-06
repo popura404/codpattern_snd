@@ -44,6 +44,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     private int round;
     private int redScore;
     private int blueScore;
+    private int redTotal;
+    private int blueTotal;
     private String winner = "";
     private String roundReason = "";
 
@@ -167,6 +169,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         bomb.clear();
         roundPlayers.clear();
         alive.clear();
+        redTotal = blueTotal = 0;
         warmupAnchors.clear();
         // Complete validation for the whole roster before moving anyone or replacing equipment.
         Map<ServerPlayer, SpawnPointData> spawns = new LinkedHashMap<>();
@@ -221,6 +224,9 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             WarmupMovementLockService.unlock(p);
             alive.add(p.getUUID());
         }
+        // Freeze the number of lives issued. A disconnect costs a life but keeps its HUD slot.
+        redTotal = aliveCount("red", participants);
+        blueTotal = aliveCount("blue", participants);
         phase(Phase.PLAYING, rules.actionTicks());
         bomb.start(generation, round, rules);
         warmupAnchors.clear();
@@ -326,6 +332,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         winner = "";
         roundReason = "";
         redScore = blueScore = round = 0;
+        redTotal = blueTotal = 0;
         alive.clear();
         roundPlayers.clear();
         warmupAnchors.clear();
@@ -373,6 +380,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 "redAlive", ModePlayerValue.ofInt(aliveCount("red", members)), "blueAlive", ModePlayerValue.ofInt(aliveCount("blue", members)),
                 "role", ModePlayerValue.ofString(team(viewer).equals(attackers()) ? "attack" : "defend"),
                 "alive", ModePlayerValue.ofBoolean(alive.contains(viewer.getUUID())), "roundWinner", ModePlayerValue.ofString(winner)));
+        values.put("redTotal", ModePlayerValue.ofInt(redTotal));
+        values.put("blueTotal", ModePlayerValue.ofInt(blueTotal));
         values.put("roundReason", ModePlayerValue.ofString(roundReason));
         values.put("team", ModePlayerValue.ofString(team(viewer)));
         values.put("roundsToWin", ModePlayerValue.ofInt(rules == null ? 0 : rules.roundsToWin()));

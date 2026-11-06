@@ -59,6 +59,7 @@ public final class SndRoundHud {
             TdmHudOverlay.INSTANCE.renderSharedPlayerScreenEffects(gui, partialTick, width, height);
         }
         int feedY = renderScorePanel(gui, mc.font, width, height, snapshot);
+        SndSurvivorHud.render(gui, mc.font, width, height, snapshot);
         boolean interacting = "true".equals(value(snapshot, "interacting", "false"));
         String prompt = value(snapshot, "bombPrompt", "none");
         int feedBottom = height - 42;
@@ -132,10 +133,6 @@ public final class SndRoundHud {
         int wins = SndBombClientInput.number(state, team + "Score", 0);
         String score = Integer.toString(wins);
         var label = Component.translatable("team.codpattern_snd." + team);
-        if ("PLAYING".equals(state.phaseKey())) {
-            label = Component.translatable("hud.codpattern_snd.team_alive", label,
-                    SndBombClientInput.number(state, team + "Alive", 0));
-        }
         gui.drawString(font, GuiTextHelper.ellipsize(font, label, width - font.width(score) - 16),
                 x + 6, y + 1, 0xFFF2F2F2, true);
         gui.drawString(font, score, x + width - font.width(score) - 5, y + 1, -1, true);

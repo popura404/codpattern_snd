@@ -17,6 +17,7 @@ import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.hud.SndKillFeedHud;
+import com.cdp.codpattern.snd.room.SndBomb;
 import com.cdp.codpattern.snd.room.SndMap;
 import com.google.gson.GsonBuilder;
 import com.mojang.authlib.GameProfile;
@@ -71,9 +72,12 @@ import java.util.concurrent.TimeUnit;
 public final class SndHudProbe {
     private static final String WORLD = "snd-smoke";
     private static final String ROOM = RoomId.of(SndAddon.GAME_TYPE, "snd-ui-smoke").encode();
+    private static final String OWN_TEAM = System.getProperty("snd.hud.team", "red");
+    private static final String ENEMY_TEAM = OWN_TEAM.equals("red") ? "blue" : "red";
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
-    private enum Phase { TITLE, WORLD, KIT, LIVE, FIRST_KILL, NARROW, SECONDARY, RESULT, SECOND_ROUND, DEATH, FOLLOW, EXIT, DONE }
+    private enum Phase { TITLE, WORLD, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
+        DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
     private static long entered = System.nanoTime();
@@ -81,8 +85,13 @@ public final class SndHudProbe {
     private static int narrowFrames;
     private static Viewport lastNarrow;
     private static int followedFrames;
+    private static int firstKillFrames;
+    private static boolean firstKillTick;
+    private static long pulseCapturedAt;
     private static int warmupFrames;
     private static int initialScale;
+    private static ServerPlayer planter;
+    private static long plantSequence;
     private static UUID realId;
     private static CompletableFuture<Void> pending;
     private record Viewport(int framebufferWidth, int framebufferHeight, int windowWidth, int windowHeight,
@@ -157,6 +166,7 @@ public final class SndHudProbe {
                     if (ticks < 12) return;
                     if (!(mc.level.getEntity(peers.get(0).getId()) instanceof Player mate)
                             || !gunId(mate).equals("tacz:m4a1")) return;
+                    recordRemaining("openingIcons", 2, 2);
                     evidence.put("trackedTeammateGunBeforeDeath", hand(mate));
                     check(mc.player.getHealth() < mc.player.getMaxHealth(), "Expected a partially filled live health HUD");
                     evidence.put("localKit", Map.of("gun", gunId(mc.player), "health", mc.player.getHealth(), "slotCounts", counts(mc.player)));
@@ -172,15 +182,23 @@ public final class SndHudProbe {
                     next(Phase.FIRST_KILL);
                 }
                 case FIRST_KILL -> {
-                    if (ticks < 10 || !counts(mc.player).equals(List.of(1, 3)) || !value("blueAlive").equals("1")) return;
+                    firstKillTick = value(ENEMY_TEAM + "Alive").equals("1");
+                    if (pulseCapturedAt == 0 || !counts(mc.player).equals(List.of(1, 3))) return;
                     check(roomPhase().equals("PLAYING") && score().equals("0:0"), "A single elimination incorrectly scored a round");
+                    recordRemaining("eliminationPulse", 2, 1);
                     var entries = SndKillFeedHud.entries(snapshot());
                     check(entries.size() == 1 && entries.get(0).killerName().equals(mc.player.getScoreboardName())
                             && entries.get(0).victimName().equals("HudEnemyA")
                             && IGun.getIGunOrNull(entries.get(0).weaponStack()) != null, "Expected exactly one genuine gun kill in this room");
                     evidence.put("singleElimination", Map.of("score", score(), "feedRows", entries.size(), "victim", entries.get(0).victimName(),
                             "slotCounts", counts(mc.player)));
-                    capture(mc, "kill-feed-zero-rounds");
+                    next(Phase.SETTLED);
+                }
+                case SETTLED -> {
+                    // Keep the camera and GUI scale unchanged for a direct comparison with the pulse.
+                    if (System.nanoTime() - pulseCapturedAt < TimeUnit.MILLISECONDS.toNanos(1400) || ticks < 25) return;
+                    recordRemaining("settledIcons", 2, 1);
+                    capture(mc, "remaining-2v1-icons");
                     narrowFrames = 0;
                     lastNarrow = null;
                     next(Phase.NARROW);
@@ -209,20 +227,21 @@ public final class SndHudProbe {
                     next(Phase.RESULT);
                 }
                 case RESULT -> {
-                    if (ticks < 10 || !roomPhase().equals("ROUND_END") || !score().equals("1:0")) return;
+                    if (ticks < 10 || !roomPhase().equals("ROUND_END") || !score().equals(ownRoundWin())) return;
                     var entries = SndKillFeedHud.entries(snapshot());
                     check(entries.stream().anyMatch(row -> row.blunder() && row.killerName().equals("HudEnemyB")),
                             "The round-ending environmental death lost its broadcast");
                     evidence.put("roundWin", Map.of("score", score(), "round", value("round"), "blunder", "HudEnemyB"));
-                    capture(mc, "round-won-one-zero");
+                    capture(mc, "round-won");
                     next(Phase.SECOND_ROUND);
                 }
                 case SECOND_ROUND -> {
                     if (roomPhase().equals("WARMUP") && value("round").equals("2") && ++warmupFrames == 4)
-                        capture(mc, "warmup-one-zero");
+                        capture(mc, "warmup-after-one-win");
                     if (!roomPhase().equals("PLAYING") || !value("round").equals("2") || ticks < 8) return;
                     check(warmupFrames >= 4, "Missed next-round warmup HUD");
                     check(SndKillFeedHud.entries(snapshot()).isEmpty(), "The new round inherited an old kill feed");
+                    recordRemaining("nextRoundReset", 2, 2);
                     server(mc, () -> eliminate(real(mc), peers.get(1)));
                     next(Phase.DEATH);
                 }
@@ -237,7 +256,8 @@ public final class SndHudProbe {
                             || !value("equipmentTarget").equals(target.getUUID().toString())) return;
                     check(value("throwable0Count").equals("4") && value("throwable1Count").equals("1"),
                             "Expected followed teammate's two dedicated throwable slots");
-                    check(score().equals("1:0"), "Spectator lost the round wins");
+                    check(score().equals(ownRoundWin()), "Spectator lost the round wins");
+                    recordRemaining("followIcons", 1, 2);
                     check(hand(target).equals(serverView.get("teammateHand")),
                             "Tracked teammate gun ID, magazine, reserve or fire mode differs from the server");
                     evidence.put("followServerView", serverView);
@@ -245,8 +265,42 @@ public final class SndHudProbe {
                     evidence.put("teammateKit", Map.of("target", target.getUUID(), "gun", gunId(target),
                             "slotCounts", List.of(value("throwable0Count"), value("throwable1Count")), "score", score()));
                     capture(mc, "follow-teammate-equipment");
-                    ModNetworkChannel.sendToServer(new LeaveRoomPacket());
-                    next(Phase.EXIT);
+                    if (OWN_TEAM.equals("blue")) {
+                        server(mc, () -> eliminate(peers.get(0), peers.get(1)));
+                        next(Phase.THIRD_ROUND);
+                    } else leave();
+                }
+                case THIRD_ROUND -> {
+                    if (!roomPhase().equals("PLAYING") || !value("round").equals("3") || !value("alive").equals("true")
+                            || SndSpectatorClient.controlled()) return;
+                    check(value("role").equals("defend"), "Expected to observe the planted bomb as a living defender");
+                    server(mc, () -> {
+                        move(real(mc), 6.5, 6.5, 0);
+                        beginPlant(peers.get(1));
+                    });
+                    next(Phase.PLANTING);
+                }
+                case PLANTING -> {
+                    if (value("bombState").equals("PLANTED")) next(Phase.PLANTED);
+                }
+                case PLANTED -> {
+                    if (ticks < 8) return;
+                    recordRemaining("plantedIcons", 2, 2);
+                    capture(mc, "planted-2v2");
+                    server(mc, () -> {
+                        eliminate(peers.get(0), peers.get(1));
+                        eliminate(peers.get(1), real(mc));
+                        eliminate(peers.get(2), real(mc));
+                    });
+                    next(Phase.NO_ATTACKERS);
+                }
+                case NO_ATTACKERS -> {
+                    if (ticks < 32 || System.nanoTime() - entered < TimeUnit.MILLISECONDS.toNanos(1600)) return;
+                    check(roomPhase().equals("PLAYING") && value("bombState").equals("PLANTED")
+                            && SndBombClientInput.number(snapshot(), "fuseRemaining", 0) > 0, "Wiped attackers interrupted the planted bomb");
+                    recordRemaining("plantedWithoutAttackers", 1, 0);
+                    capture(mc, "planted-no-attackers");
+                    leave();
                 }
                 case EXIT -> {
                     if (ticks < 12 || ROOM.equals(ClientMatchState.roomContextName()) || SndSpectatorClient.controlled()) return;
@@ -261,6 +315,13 @@ public final class SndHudProbe {
 
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (phase == Phase.FIRST_KILL && firstKillTick && event.phase == TickEvent.Phase.END && pulseCapturedAt == 0) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen == null && mc.getOverlay() == null && ++firstKillFrames == 2) {
+                capture(mc, "remaining-2v1-pulse");
+                pulseCapturedAt = System.nanoTime();
+            }
+        }
         if (phase == Phase.NARROW) {
             Minecraft mc = Minecraft.getInstance();
             if (event.phase == TickEvent.Phase.START) {
@@ -292,6 +353,12 @@ public final class SndHudProbe {
         // These synthetic players have no network manager. Vanilla's real connection tick calls doTick(),
         // which detects equipment changes and broadcasts them to tracking clients using vanilla packets.
         for (ServerPlayer p : peers) if (!p.isRemoved()) p.doTick();
+        if (planter != null) {
+            if (!room().isBombInteracting(planter.getUUID())) {
+                plantInput(SndBomb.Input.RELEASE);
+                planter = null;
+            } else if (planter.server.getTickCount() % 4 == 0) plantInput(SndBomb.Input.HOLD);
+        }
         var real = peers.get(0).server.getPlayerList().getPlayer(realId);
         if (real == null) return;
         var details = new LinkedHashMap<String, Object>();
@@ -336,6 +403,7 @@ public final class SndHudProbe {
         Path expected = resultPath().getParent().resolve("saves").resolve(WORLD).normalize();
         check(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().equals(expected), "Refusing to edit outside copied test world");
         var local = server.getPlayerList().getPlayer(realId);
+        check(Set.of("red", "blue").contains(OWN_TEAM), "Expected -PhudSmokeTeam=red or blue");
         check(room().deployment().problems(room()).isEmpty(), "Invalid deployed arena");
         local.setGameMode(GameType.ADVENTURE);
         move(local, 8.5, 8.5, 0);
@@ -352,7 +420,7 @@ public final class SndHudProbe {
             kit.setItem_MAP("lethal", throwable("smoke_grenade", p == mate ? 1 : 3));
             data.getBackpacks_MAP().put(1, kit);
             data.setSelectedBackpack(1);
-            check(ModeRoomInteractionService.joinRoom(p, ROOM, p == enemyA || p == enemyB ? "blue" : "red").success(), "Join failed");
+            check(ModeRoomInteractionService.joinRoom(p, ROOM, p == enemyA || p == enemyB ? ENEMY_TEAM : OWN_TEAM).success(), "Join failed");
             check(room().roomHandle().readyPort().orElseThrow().setPlayerReady(p, true), "Ready failed");
         }
         BackpackConfigRepository.save();
@@ -406,6 +474,27 @@ public final class SndHudProbe {
                 : victim.damageSources().playerAttack(killer))), "Death did not route through the room");
     }
 
+    private static void beginPlant(ServerPlayer attacker) {
+        planter = attacker;
+        // Both points are part of the same deployed smoke world used by the first-person C4 probe.
+        move(attacker, 8.5, 8.5, 0);
+        plantInput(SndBomb.Input.PRESS);
+        plantInput(SndBomb.Input.RELEASE);
+        move(attacker, 9.5, 9.5, 0);
+        plantInput(SndBomb.Input.PRESS);
+        check(room().isBombInteracting(attacker.getUUID()), "The synthetic attacker could not start planting at A");
+    }
+
+    private static void plantInput(SndBomb.Input input) {
+        var map = room();
+        map.bombInput(planter, map.matchGeneration(), map.currentRound(), ++plantSequence, input);
+    }
+
+    private static void leave() {
+        ModNetworkChannel.sendToServer(new LeaveRoomPacket());
+        next(Phase.EXIT);
+    }
+
     private static void cleanup(MinecraftServer server) {
         var termination = RoomTerminationService.get(server);
         var generation = termination.generation(room().roomId());
@@ -437,6 +526,14 @@ public final class SndHudProbe {
     private static String value(String key) { var s = snapshot(); return s == null ? "" : SndBombClientInput.value(s, key, ""); }
     private static String roomPhase() { var s = snapshot(); return s == null ? "" : s.phaseKey(); }
     private static String score() { return value("redScore") + ":" + value("blueScore"); }
+    private static String ownRoundWin() { return OWN_TEAM.equals("red") ? "1:0" : "0:1"; }
+    private static void recordRemaining(String key, int ownAlive, int enemyAlive) {
+        check(value("team").equals(OWN_TEAM), "Wrong viewer faction at " + key);
+        check(value(OWN_TEAM + "Total").equals("2") && value(ENEMY_TEAM + "Total").equals("2"), "Round slots changed at " + key);
+        check(value(OWN_TEAM + "Alive").equals(String.valueOf(ownAlive)) && value(ENEMY_TEAM + "Alive").equals(String.valueOf(enemyAlive)),
+                "Unexpected remaining players at " + key);
+        evidence.put(key, Map.of("viewerFaction", OWN_TEAM, "ownAlive", ownAlive, "enemyAlive", enemyAlive, "slotsPerTeam", 2));
+    }
     private static void setScale(Minecraft mc, int scale) { mc.options.guiScale().set(scale); mc.resizeDisplay(); }
     private static Path resultPath() { return Path.of(System.getProperty("snd.hud.result")).toAbsolutePath().normalize(); }
     private static void capture(Minecraft mc, String label) {

@@ -312,6 +312,8 @@ public final class SndBombGameTests {
             f.map.onPlayerLoggedOut(f.red3);
             f.bombAt(f.pickup);
             f.check(!f.map.checkGameHasPlayer(f.red3), "Disconnect did not remove the old carrier");
+            f.check(f.number(f.blue, "redAlive") == 0 && f.number(f.blue, "redTotal") == 3,
+                    "Death, leave/rejoin and disconnect must leave three eliminated attacker slots");
             oldGeneration[0] = f.map.matchGeneration();
             f.forceEnd();
             f.assertCleared();

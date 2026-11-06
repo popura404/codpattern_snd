@@ -511,8 +511,12 @@ public final class SndLifecycleGameTests {
                     helper.assertTrue(red.getInventory().getItem(0).is(Items.DIAMOND), "Selecting a bag must not refresh combat inventory");
                     join(late, "blue");
                     helper.assertTrue(late.isSpectator() && integer("blueAlive") == 1, "Late join must wait for the next round");
+                    helper.assertTrue(integer("redTotal") == 1 && integer("blueTotal") == 1,
+                            "A late spectator must not add a slot to the current round");
                 } else {
                     helper.assertTrue(!late.isSpectator() && integer("blueAlive") == 2, "Late player did not receive the next-round life");
+                    helper.assertTrue(integer("redTotal") == 1 && integer("blueTotal") == 2,
+                            "The next round must include the new participant in the HUD");
                     var friendly = new LivingHurtEvent(blue, blue.damageSources().playerAttack(late), 5);
                     MinecraftForge.EVENT_BUS.post(friendly);
                     helper.assertTrue(friendly.isCanceled(), "Friendly fire must be blocked");
@@ -520,6 +524,8 @@ public final class SndLifecycleGameTests {
                 kill(blue);
                 if (round == 1) {
                     leave(blue);
+                    helper.assertTrue(integer("blueAlive") == 0 && integer("blueTotal") == 1,
+                            "The eliminated player's slot must survive leaving the room");
                     join(blue, "blue");
                     helper.assertTrue(blue.isSpectator() && integer("blueAlive") == 0, "Rejoining restored a consumed round life");
                 } else {
