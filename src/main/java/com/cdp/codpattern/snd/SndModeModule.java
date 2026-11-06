@@ -2,6 +2,7 @@ package com.cdp.codpattern.snd;
 
 import com.cdp.codpattern.app.match.editor.ModeEndTeleportSupport;
 import com.cdp.codpattern.app.match.extension.ModeModule;
+import com.cdp.codpattern.app.match.extension.ModeHeldToolPreviewContributor;
 import com.cdp.codpattern.app.match.model.ClientModePresentation;
 import com.cdp.codpattern.app.match.model.GameModeDefinition;
 import com.cdp.codpattern.app.match.model.JoinPolicy;
@@ -12,6 +13,7 @@ import com.cdp.codpattern.app.match.model.ScoreboardKind;
 import com.cdp.codpattern.app.match.model.TeamDescriptor;
 import com.cdp.codpattern.app.match.model.TeamPolicy;
 import com.cdp.codpattern.snd.room.SndRuntimeProvider;
+import com.cdp.codpattern.snd.deploy.SndDeployPreview;
 import com.cdp.codpattern.snd.storage.SndMapStorage;
 import net.minecraft.resources.ResourceLocation;
 
@@ -21,6 +23,10 @@ import java.util.Set;
 
 enum SndModeModule implements ModeModule {
     INSTANCE;
+
+    @Override public List<ModeHeldToolPreviewContributor> heldToolPreviewContributors() {
+        return List.of(SndDeployPreview.INSTANCE);
+    }
 
     @Override
     public ResourceLocation id() {

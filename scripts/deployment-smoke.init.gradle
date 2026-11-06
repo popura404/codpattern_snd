@@ -1,0 +1,23 @@
+// Drives the deployment screen in a copied world. Never include the probe in the release.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        def smoke = p.sourceSets.create('sndDeploymentSmoke') {
+            java.setSrcDirs([p.file('src/deploymentSmoke/java')])
+            compileClasspath = p.sourceSets.main.runtimeClasspath
+            runtimeClasspath = output + compileClasspath
+        }
+        def dir = p.file(p.findProperty('deploymentSmokeDir') ?: 'build/deployment-workflow')
+        def run = p.minecraft.runs.getByName('client')
+        run.workingDirectory dir
+        run.property 'snd.deployment.result', new File(dir, 'result.json').absolutePath
+        run.args '--width', '640', '--height', '480'
+        run.mods.maybeCreate('codpattern_snd').source(smoke)
+        p.tasks.matching { it.name == 'runClient' }.configureEach {
+            dependsOn p.tasks.named(smoke.classesTaskName)
+            doFirst {
+                assert dir.canonicalFile.toPath().startsWith(p.layout.buildDirectory.get().asFile.canonicalFile.toPath())
+                assert new File(dir, 'saves/snd-smoke/level.dat').isFile(): 'Prepare a copied smoke world first'
+            }
+        }
+    }
+}

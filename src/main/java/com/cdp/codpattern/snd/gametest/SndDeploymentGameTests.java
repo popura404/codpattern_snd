@@ -75,11 +75,21 @@ public final class SndDeploymentGameTests {
             helper.assertTrue(created.selected().equals(name) && !created.pending(), "valid tool draft must bind its created map");
             var map = (SndMap) core.getMapByTypeWithName(SndAddon.GAME_TYPE, name).orElseThrow();
 
-            mark(admin, tool, ToolInteractionAction.LEFT_CLICK_BLOCK, admin.blockPosition().below());
-            current = SndDeployService.open(admin);
+            var floor = admin.blockPosition().below();
+            Vec3 face = Vec3.atBottomCenterOf(floor.above());
+            var occluded = SndDeployService.pick(admin, created.session(), false, floor.below(), Vec3.atCenterOf(floor.below()));
+            assertFeedback(helper, occluded, "tool.codpattern_snd.out_of_reach");
+            helper.assertTrue(!occluded.pending(), "Picking a hidden block must leave the draft untouched");
+            current = SndDeployService.pick(admin, created.session(), false, floor, face);
+            helper.assertTrue(current.pending() && !current.hasStored(SndDeployService.Field.ATTACK),
+                    "Picking the visible floor in the open panel must stage a mark without saving it");
+            assertFeedback(helper, SndDeployService.pick(admin, created.session(), true, floor, face),
+                    "tool.codpattern_snd.expired");
             var saved = SndDeployService.perform(admin, current.session(), SndDeployService.Action.SAVE, "");
             assertFeedback(helper, saved, "tool.codpattern_snd.saved");
-            helper.assertTrue(map.deployment().attackSpawns().size() == 1, "physical mark must save an attack spawn");
+            helper.assertTrue(map.deployment().attackSpawns().size() == 1 && saved.hasStored(SndDeployService.Field.ATTACK)
+                            && !saved.hasStored(SndDeployService.Field.DEFEND),
+                    "Saving the panel pick must update the correct spawn and field status");
 
             var siteField = SndDeployService.perform(admin, saved.session(), SndDeployService.Action.FIELD, "SITE_A");
             helper.assertTrue(siteField.field() == SndDeployService.Field.SITE_A, "site field must be selected");

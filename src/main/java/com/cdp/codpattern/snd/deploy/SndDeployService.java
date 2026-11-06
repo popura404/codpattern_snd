@@ -17,6 +17,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -82,6 +84,19 @@ public final class SndDeployService {
         return draft;
     }
 
+    record Preview(SndMap map, Field field, BlockPos first, BlockPos second, float yaw) { }
+
+    static Preview preview(ServerPlayer player) {
+        Draft draft = DRAFTS.get(player);
+        if (draft == null || draft.tool != player.getMainHandItem()
+                || !draft.dimension.equals(player.serverLevel().dimension().location().toString())) return null;
+        SndMap map = draft.selected.isEmpty() ? null : find(draft.selected);
+        if (!draft.selected.isEmpty() && map == null) return null;
+        boolean current = map == null || map.deploymentVersion().equals(draft.mapVersion);
+        return new Preview(map, draft.field, current ? draft.first : null,
+                current ? draft.second : null, draft.yaw);
+    }
+
     public static SndDeployView open(ServerPlayer player) {
         Draft draft = current(player);
         if (draft == null) return null;
@@ -114,6 +129,30 @@ public final class SndDeployService {
         draft.session = UUID.randomUUID();
         draft.feedback = message("marked", Component.translatable(draft.field.label()), second ? 2 : 1, coord(pos, draft.field));
         player.displayClientMessage(draft.feedback, true);
+    }
+
+    /** The screen supplies a proposed hit. Resolve the actual block and face from the player's eyes. */
+    public static SndDeployView pick(ServerPlayer player, UUID session, boolean second, BlockPos expected, Vec3 target) {
+        Draft draft = current(player);
+        if (draft == null) return null;
+        if (!draft.session.equals(session)) {
+            draft.feedback = message("expired");
+            return snapshot(draft);
+        }
+        Vec3 eye = player.getEyePosition();
+        Vec3 delta = target.subtract(eye);
+        double reach = Math.min(8, player.getBlockReach());
+        if (delta.lengthSqr() > 0 && delta.lengthSqr() <= reach * reach) {
+            var hit = player.level().clip(new ClipContext(eye, target.add(delta.normalize().scale(0.001)),
+                    ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+            if (hit.getType() == HitResult.Type.BLOCK && expected.equals(hit.getBlockPos())) {
+                capture(player, second ? ToolInteractionAction.RIGHT_CLICK_BLOCK : ToolInteractionAction.LEFT_CLICK_BLOCK,
+                        ToolInteractionHit.fromClicked(hit.getBlockPos(), hit.getDirection()));
+                return snapshot(draft);
+            }
+        }
+        draft.feedback = message("out_of_reach");
+        return snapshot(draft);
     }
 
     public static SndDeployView perform(ServerPlayer player, UUID session, Action action, String value) {
@@ -278,8 +317,20 @@ public final class SndDeployService {
         var problem = editProblem(draft, map);
         Component stored = map == null ? message("draft") : stored(draft.field, map.deployment());
         return new SndDeployView(draft.session, draft.selected, draft.name, draft.dimension, draft.field,
-                coord(draft.first, draft.field), coord(draft.second, draft.field), draft.pending(), problem == null, stored,
+                coord(draft.first, draft.field), coord(draft.second, draft.field), draft.pending(), problem == null,
+                map == null ? 0 : storedFields(map.deployment()), stored,
                 problem != null ? problem : draft.feedback);
+    }
+
+    private static int storedFields(SndDeployment deployment) {
+        int bits = 1 << Field.BOUNDS.ordinal();
+        if (!deployment.attackSpawns().isEmpty()) bits |= 1 << Field.ATTACK.ordinal();
+        if (!deployment.defendSpawns().isEmpty()) bits |= 1 << Field.DEFEND.ordinal();
+        if (deployment.pickup().isPresent()) bits |= 1 << Field.PICKUP.ordinal();
+        if (deployment.siteA().isPresent()) bits |= 1 << Field.SITE_A.ordinal();
+        if (deployment.siteB().isPresent()) bits |= 1 << Field.SITE_B.ordinal();
+        if (deployment.endPoint().isPresent()) bits |= 1 << Field.END.ordinal();
+        return bits;
     }
 
     private static Component stored(Field field, SndDeployment data) {
