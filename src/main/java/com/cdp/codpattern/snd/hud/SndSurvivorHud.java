@@ -24,6 +24,7 @@ public final class SndSurvivorHud {
     private static final int RED = 0xFF9B98, BLUE = 0x9CD3FF;
     private static final int STEP = 19, INNER = 25, FLASH_MS = 1000;
     private static final int TILE = 16, ATLAS_WIDTH = 5 * TILE;
+    private static final int C4_PULSE_TICKS = 28;
     private static ClientPacketListener connection;
     private static Round round;
     private static int redAlive, blueAlive;
@@ -59,7 +60,7 @@ public final class SndSurvivorHud {
         blueAlive = blue;
     }
 
-    static void render(GuiGraphics gui, Font font, int width, int height, ModeRuntimeStateSnapshot state) {
+    static void render(GuiGraphics gui, Font font, int width, int height, ModeRuntimeStateSnapshot state, float partialTick) {
         if (!"PLAYING".equals(state.phaseKey()) || round == null || !round.equals(Round.of(state))) return;
         String team = SndBombClientInput.value(state, "team", "");
         if (!"red".equals(team) && !"blue".equals(team)) return;
@@ -78,7 +79,8 @@ public final class SndSurvivorHud {
             drawSide(gui, true, homeRed, homeRed ? redSlots : blueSlots, homeRed ? redAlive : blueAlive);
             drawSide(gui, false, !homeRed, homeRed ? blueSlots : redSlots, homeRed ? blueAlive : redAlive);
             boolean planted = "PLANTED".equals(SndBombClientInput.value(state, "bombState", ""));
-            drawIcon(gui, 0, planted ? 4 : 3);
+            if (planted) drawPlantedC4(gui, partialTick);
+            else drawIcon(gui, 0, 3);
             long remaining = flashUntil - Util.getMillis();
             if (remaining > 0) {
                 int alpha = Math.min(255, (int)(255 * remaining / 350));
@@ -99,6 +101,22 @@ public final class SndSurvivorHud {
 
     private static void drawIcon(GuiGraphics gui, int x, int sprite) {
         gui.blit(ICONS, x - TILE / 2, -TILE / 2, sprite * TILE, 0, TILE, TILE, ATLAS_WIDTH, TILE);
+    }
+
+    private static void drawPlantedC4(GuiGraphics gui, float partialTick) {
+        float ticks = Minecraft.getInstance().level.getGameTime() % C4_PULSE_TICKS + partialTick;
+        float pulse = 0.5F - 0.5F * Mth.cos(Mth.TWO_PI * ticks / C4_PULSE_TICKS);
+        float scale = Mth.lerp(pulse, 1F, 1.24F);
+        float light = Mth.lerp(pulse, 0.78F, 1F);
+        gui.pose().pushPose();
+        try {
+            gui.pose().scale(scale, scale, 1);
+            gui.setColor(light, light, light, 1);
+            drawIcon(gui, 0, 4);
+        } finally {
+            gui.setColor(1, 1, 1, 1);
+            gui.pose().popPose();
+        }
     }
 
     private static void drawCount(GuiGraphics gui, Font font, boolean homeRed, int alpha) {

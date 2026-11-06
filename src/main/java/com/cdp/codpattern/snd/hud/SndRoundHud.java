@@ -59,7 +59,7 @@ public final class SndRoundHud {
             TdmHudOverlay.INSTANCE.renderSharedPlayerScreenEffects(gui, partialTick, width, height);
         }
         int feedY = renderScorePanel(gui, mc.font, width, height, snapshot);
-        SndSurvivorHud.render(gui, mc.font, width, height, snapshot);
+        SndSurvivorHud.render(gui, mc.font, width, height, snapshot, partialTick);
         boolean interacting = "true".equals(value(snapshot, "interacting", "false"));
         String prompt = value(snapshot, "bombPrompt", "none");
         int feedBottom = height - 42;

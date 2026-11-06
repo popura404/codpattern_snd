@@ -422,17 +422,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             removeFromCombat(victim.getUUID());
             closeRefit(victim);
             ServerPlayer feedKiller = ctx.killer().filter(p -> p != victim && map.checkGameHasPlayer(p)).orElse(null);
-            var feed = new SndKillFeedNetwork.Header(roomId().encode(), generation, round, victim.getUUID(),
-                    team(feedKiller == null ? victim : feedKiller), team(victim));
-            var viewers = members();
-            SndKillFeedNetwork.broadcast(feed, victim, feedKiller, viewers);
-            for (ServerPlayer viewer : viewers) {
-                if (viewer.getUUID().equals(victim.getUUID())) continue;
-                String viewerTeam = team(viewer);
-                if (viewerTeam.isEmpty()) continue;
-                float pitch = viewerTeam.equals(feed.victimTeam()) ? 0.75F : 1.5F;
-                viewer.playNotifySound(SoundEvents.NOTE_BLOCK_HARP.get(), SoundSource.PLAYERS, 0.7F, pitch);
-            }
+            SndKillFeedNetwork.broadcast(roomId().encode(), generation, round, victim, feedKiller, members(), this::team);
             spectators.beginDeath(victim, ctx.killer().filter(killer -> killer != victim)
                     .map(killer -> killer.getGameProfile().getName()).orElse(""));
             refresh();

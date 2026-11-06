@@ -50,7 +50,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.event.sound.PlaySoundEvent;
+import net.minecraftforge.client.event.sound.PlaySoundSourceEvent;
 import net.minecraftforge.client.gui.LoadingErrorScreen;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -105,6 +105,8 @@ public final class SndHudProbe {
     private static boolean firstKillTick;
     private static long pulseCapturedAt;
     private static int warmupFrames;
+    private static final int PLANTED_PULSE_FRAMES = 20;
+    private static final List<Double> plantedPulseTicks = new ArrayList<>();
     private static int initialScale;
     private static int summaryRound = 1;
     private static final List<Integer> summarySeconds = new ArrayList<>();
@@ -112,7 +114,9 @@ public final class SndHudProbe {
     private static int animationFrames;
     private static long animationStarted, lastAnimationFrame;
     private static boolean animationComplete;
-    private static final List<SoundInstance> deathTones = new CopyOnWriteArrayList<>();
+    private record StartedTone(String asset, boolean playing, boolean relative, SoundInstance.Attenuation attenuation,
+                               SoundSource source, float volume, float pitch) {}
+    private static final List<StartedTone> deathTones = new CopyOnWriteArrayList<>();
     private static ServerPlayer planter;
     private static long plantSequence;
     private static UUID realId;
@@ -197,6 +201,11 @@ public final class SndHudProbe {
                     if (opening.tick(mc, room(), peers, name -> capture(mc, name), evidence)) leave();
                 }
                 case KIT -> {
+                    // The copied world may have saved the sidearm slot from a previous HUD run.
+                    if (mc.player.getInventory().selected != 0) {
+                        mc.player.getInventory().selected = 0;
+                        mc.player.connection.send(new ServerboundSetCarriedItemPacket(0));
+                    }
                     if (!roomPhase().equals("PLAYING") || !value("alive").equals("true")
                             || !gunId(mc.player).equals("tacz:ak47") || !counts(mc.player).equals(List.of(2, 3))) return;
                     check(score().equals("0:0"), "Initial score");
@@ -381,7 +390,9 @@ public final class SndHudProbe {
                     if (value("bombState").equals("PLANTED")) next(Phase.PLANTED);
                 }
                 case PLANTED -> {
-                    if (ticks < 8) return;
+                    if (plantedPulseTicks.size() < PLANTED_PULSE_FRAMES) return;
+                    check(value("bombState").equals("PLANTED"), "Bomb expired during C4 pulse sampling");
+                    evidence.put("plantedPulseTicks", List.copyOf(plantedPulseTicks));
                     recordRemaining("plantedIcons", 2, 2);
                     capture(mc, "planted-2v2");
                     server(mc, () -> {
@@ -416,7 +427,13 @@ public final class SndHudProbe {
                         if (summaryRound == 2) {
                             eliminate(real(mc), peers.get(1));
                         } else {
-                            eliminate(peers.get(1), real(mc));
+                            if (summaryRound == 1) {
+                                var enemy = peers.get(1);
+                                boolean hit = enemy.hurt(enemy.damageSources().playerAttack(real(mc)), 100F);
+                                check(hit && enemy.isSpectator() && !room().isAliveParticipant(enemy.getUUID()),
+                                        "Lethal enemy damage did not eliminate its target through the room");
+                                evidence.put("lethalEnemyHit", true);
+                            } else eliminate(peers.get(1), real(mc));
                             if (summaryRound == 1) eliminate(peers.get(1), real(mc)); // Duplicate death must be silent.
                             eliminate(peers.get(2), null); // The cue belongs to every listener, irrespective of the killer.
                         }
@@ -429,10 +446,22 @@ public final class SndHudProbe {
                     if (!value("round").equals(Integer.toString(summaryRound + 1))) return;
                     check(summarySeconds.equals(List.of(3, 2, 1)), "Unexpected result countdown in round "
                             + summaryRound + ": " + summarySeconds);
-                    var pitches = deathTones.stream().map(SoundInstance::getPitch).toList();
+                    var tones = List.copyOf(deathTones);
+                    var pitches = tones.stream().map(StartedTone::pitch).toList();
                     var expected = summaryRound == 2 ? List.of(0.75F) : List.of(1.5F, 1.5F);
                     evidence.put("round" + summaryRound + "DeathPitches", pitches);
+                    evidence.put("round" + summaryRound + "DeathAudio", tones);
+                    float masterVolume = mc.options.getSoundSourceVolume(SoundSource.MASTER);
+                    float playersVolume = mc.options.getSoundSourceVolume(SoundSource.PLAYERS);
+                    evidence.put("audioSliders", Map.of("master", masterVolume, "players", playersVolume));
+                    check(masterVolume > 0 && playersVolume > 0, "Death cue audio is muted");
                     check(pitches.equals(expected), "Round " + summaryRound + " death tones: expected " + expected + ", got " + pitches);
+                    for (var tone : tones) {
+                        check(tone.playing() && tone.relative() && tone.attenuation() == SoundInstance.Attenuation.NONE
+                                        && tone.source() == SoundSource.PLAYERS && tone.volume() == 1F
+                                        && tone.asset().equals("minecraft:sounds/note/pling.ogg"),
+                                "Expected decoded player cue playing at full volume without distance attenuation: " + tone);
+                    }
                     evidence.put("round" + summaryRound + "Countdown", List.copyOf(summarySeconds));
                     summaryRound++;
                     next(Phase.SUMMARY_PLAY);
@@ -456,18 +485,31 @@ public final class SndHudProbe {
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void deathToneRequested(PlaySoundEvent event) {
+    public static void deathToneStarted(PlaySoundSourceEvent event) {
         if (!ROUND_SUMMARY || (phase != Phase.SUMMARY_BLACKOUT && phase != Phase.SUMMARY_RESULT)) return;
         SoundInstance sound = event.getSound();
-        if (sound != null && sound.getSource() == SoundSource.PLAYERS
-                && sound.getLocation().toString().equals("minecraft:block.note_block.harp")) {
-            // Forge fires before the engine resolves the sound. Read its resolved pitch at the next round.
-            deathTones.add(sound);
-        }
+        if (!sound.getLocation().toString().equals("minecraft:block.note_block.pling")) return;
+        // Opening uses the same instrument at pitch 1, volume 0.9 and a world position.
+        if (!sound.isRelative() && sound.getPitch() == 1F && sound.getVolume() == 0.9F) return;
+        // This callback runs on the audio thread just after the decoded buffer is bound and Channel.play() is called.
+        deathTones.add(new StartedTone(sound.getSound().getPath().toString(), event.getChannel().playing(),
+                sound.isRelative(), sound.getAttenuation(), sound.getSource(), sound.getVolume(), sound.getPitch()));
     }
 
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (phase == Phase.PLANTED && event.phase == TickEvent.Phase.END && ticks >= 8
+                && plantedPulseTicks.size() < PLANTED_PULSE_FRAMES) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen == null && mc.getOverlay() == null && value("bombState").equals("PLANTED")) {
+                double frameTick = mc.level.getGameTime() + (double)event.renderTickTime;
+                int frame = plantedPulseTicks.size();
+                if (frame == 0 || frameTick >= plantedPulseTicks.get(frame - 1) + 3.5) {
+                    capture(mc, "planted-pulse-%02d".formatted(frame));
+                    plantedPulseTicks.add(frameTick);
+                }
+            }
+        }
         if (phase == Phase.OPENING_FLOW && event.phase == TickEvent.Phase.END) {
             var mc = Minecraft.getInstance();
             try { opening.frame(mc, name -> capture(mc, name), evidence); }
@@ -487,7 +529,7 @@ public final class SndHudProbe {
                 var blackFrame = SndSpectatorClient.class.getDeclaredField("blackFrameRendered");
                 blackFrame.setAccessible(true);
                 if (!blackFrame.getBoolean(null)) return;
-                check(deathTones.isEmpty(), "The local player's own death requested a death tone");
+                check(deathTones.isEmpty(), "The local player's own death played a death tone");
                 evidence.put("selfDeathToneCount", deathTones.size());
                 recordSummaryScene(mc, "r2-before-result-black", false);
                 summaryBlackFrameTime = System.nanoTime();

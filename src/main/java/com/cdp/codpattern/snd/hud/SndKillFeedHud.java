@@ -12,6 +12,10 @@ import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -72,6 +76,17 @@ public final class SndKillFeedHud {
         TEAMS.put(row.killer(), header.killerTeam());
         TEAMS.put(row.victim(), header.victimTeam());
         FEED.pushKillFeed(row.killer(), row.victim(), row.weapon(), row.blunder());
+        playDeathCue(header);
+    }
+
+    private static void playDeathCue(SndKillFeedNetwork.Header header) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.getUUID().equals(header.victimId()) || header.viewerTeam().isEmpty()) return;
+        float pitch = header.viewerTeam().equals(header.victimTeam()) ? 0.75F : 1.5F;
+        // Keep match notifications at the listener, including when their spectator camera moves.
+        mc.getSoundManager().play(new SimpleSoundInstance(SoundEvents.NOTE_BLOCK_PLING.get().getLocation(),
+                SoundSource.PLAYERS, 1F, pitch, SoundInstance.createUnseededRandom(), false, 0,
+                SoundInstance.Attenuation.NONE, 0, 0, 0, true));
     }
 
     private static void clearRoom(String room) {

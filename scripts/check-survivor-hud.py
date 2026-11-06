@@ -42,16 +42,53 @@ def has_count(image, middle, y):
 
 
 def bomb_marker(image, middle, y):
-    found = []
-    for rgb, state in (((192, 199, 205), "neutral"), ((243, 173, 93), "armed")):
-        points = [(x, py) for x in range(middle - 16, middle + 17) for py in range(y - 13, y + 14)
-                  if image.getpixel((x, py)) == rgb]
-        if len(points) >= 16:
-            xs = [x for x, _ in points]
-            assert min(xs) < middle <= max(xs), f"{state} C4 did not straddle the screen center"
-            found.append(state)
+    # The opaque orange glyph varies in brightness while preserving the hue of its source RGB (243, 173, 93).
+    pixels = {}
+    for x in range(middle - 21, middle + 22):
+        for py in range(y - 16, y + 17):
+            rgb = image.getpixel((x, py))
+            r, g, b = rgb
+            if rgb == (192, 199, 205) or (187 <= r <= 244 and abs(g - r * 173 / 243) < 2 and abs(b - r * 93 / 243) < 2):
+                pixels.setdefault(rgb, []).append((x, py))
+    found = {}
+    for rgb, points in sorted(pixels.items(), key=lambda entry: -len(entry[1])):
+        if len(points) < 16:
+            break
+        state = "neutral" if rgb == (192, 199, 205) else "armed"
+        if state in found:
+            continue
+        xs, ys = zip(*points)
+        assert min(xs) < middle <= max(xs), f"{state} C4 did not straddle the screen center"
+        found[state] = (state, max(xs) - min(xs) + 1, max(ys) - min(ys) + 1, rgb[0])
     assert len(found) <= 1, f"Both C4 states visible: {found}"
-    return found[0] if found else None
+    return next(iter(found.values()), None)
+
+
+def check_planted_pulse(run, ticks):
+    assert len(ticks) >= 16 and all(a < b for a, b in zip(ticks, ticks[1:])), "Insufficient distinct planted frames"
+    extrema = []
+    for i, tick in enumerate(ticks):
+        path = run / "screenshots" / f"snd-hud-planted-pulse-{i:02}.png"
+        with Image.open(path) as captured:
+            image = captured.convert("RGB")
+        marker = bomb_marker(image, image.width // 2, round(image.height * 0.22))
+        assert marker and marker[0] == "armed", f"{path.name}: missing centered orange C4"
+        _, width, height, red = marker
+        # Pick one extreme per visit to the dim or bright end of the pulse.
+        if red <= 200 or red >= 234:
+            bright = red >= 234
+            sample = (bright, tick, width, height, red)
+            if not extrema or extrema[-1][0] != bright:
+                extrema.append(sample)
+            elif (bright and red > extrema[-1][4]) or (not bright and red < extrema[-1][4]):
+                extrema[-1] = sample
+    assert len(extrema) >= 4, f"Expected repeated bright/dim cycles, got {extrema}"
+    for a, b in zip(extrema, extrema[1:]):
+        high, low = (a, b) if a[0] else (b, a)
+        assert high[2] >= low[2] * 1.12 and high[3] > low[3], f"C4 did not expand/contract: {a}, {b}"
+    for a, b in zip(extrema, extrema[2:]):
+        assert abs(b[1] - a[1] - 28) <= 6, f"Expected a 28-tick cycle: {a}, {b}"
+    print(f"Planted C4 extrema (bright, tick, width, height, red): {extrema}")
 
 
 def check_small_gun_card(run, result):
@@ -78,9 +115,14 @@ def check_small_gun_card(run, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="Client fixture directory containing result.json and screenshots/")
-    run = parser.parse_args().run
+    parser.add_argument("--require-pulse", action="store_true", help="Require multi-frame planted C4 evidence from a blue-team run")
+    args = parser.parse_args()
+    run = args.run
     result = json.loads((run / "result.json").read_text(encoding="utf-8"))
     assert result["success"], "The HUD fixture did not finish"
+    if args.require_pulse or "plantedPulseTicks" in result:
+        assert "plantedPulseTicks" in result, "Missing multi-frame planted C4 evidence"
+        check_planted_pulse(run, result["plantedPulseTicks"])
     if "smallGunCard" in result:
         check_small_gun_card(run, result)
         return
@@ -130,7 +172,7 @@ def main():
         assert observed == goal, f"{label}: expected {goal}, found {observed}"
         marker = bomb_marker(image, middle, y)
         expected_marker = ("armed" if label.startswith("planted-") else "neutral") if goal[0] else None
-        assert marker == expected_marker, f"{label}: expected C4 {expected_marker}, found {marker}"
+        assert (marker[0] if marker else None) == expected_marker, f"{label}: expected C4 {expected_marker}, found {marker}"
         print(f"{label}: left={observed[0]}, right={observed[1]}, count={observed[2]}, C4={marker}")
 
 

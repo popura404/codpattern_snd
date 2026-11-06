@@ -18,11 +18,12 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Routes the built-in kill-feed payload to this round's viewers instead of the TDM client store. */
 public final class SndKillFeedNetwork {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(SndAddon.MOD_ID, "kill_feed"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -44,10 +45,15 @@ public final class SndKillFeedNetwork {
         clientClear = clear;
     }
 
-    public static void broadcast(Header header, ServerPlayer victim, ServerPlayer killer, List<ServerPlayer> viewers) {
+    public static void broadcast(String room, UUID match, int round, ServerPlayer victim, ServerPlayer killer,
+                                 List<ServerPlayer> viewers, Function<ServerPlayer, String> teamOf) {
+        String victimTeam = teamOf.apply(victim);
+        String killerTeam = killer == null ? victimTeam : teamOf.apply(killer);
         KillFeedService.broadcast(victim, killer, TdmGamePhase.PLAYING, packet -> {
-            Notice notice = new Notice(header, packet, null);
-            for (ServerPlayer viewer : viewers) CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), notice);
+            for (ServerPlayer viewer : viewers) {
+                Header header = new Header(room, match, round, victim.getUUID(), killerTeam, victimTeam, teamOf.apply(viewer));
+                CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new Notice(header, packet, null));
+            }
         });
     }
 
@@ -55,7 +61,8 @@ public final class SndKillFeedNetwork {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Clear(room));
     }
 
-    public record Header(String room, UUID match, int round, UUID victimId, String killerTeam, String victimTeam) {
+    public record Header(String room, UUID match, int round, UUID victimId, String killerTeam, String victimTeam,
+                         String viewerTeam) {
         private void write(FriendlyByteBuf buf) {
             buf.writeUtf(room, 512);
             buf.writeUUID(match);
@@ -63,11 +70,12 @@ public final class SndKillFeedNetwork {
             buf.writeUUID(victimId);
             buf.writeUtf(killerTeam, 16);
             buf.writeUtf(victimTeam, 16);
+            buf.writeUtf(viewerTeam, 16);
         }
 
         private static Header read(FriendlyByteBuf buf) {
             return new Header(buf.readUtf(512), buf.readUUID(), buf.readVarInt(), buf.readUUID(),
-                    buf.readUtf(16), buf.readUtf(16));
+                    buf.readUtf(16), buf.readUtf(16), buf.readUtf(16));
         }
     }
 
