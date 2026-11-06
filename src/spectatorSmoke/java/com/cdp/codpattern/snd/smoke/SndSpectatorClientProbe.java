@@ -86,8 +86,9 @@ public final class SndSpectatorClientProbe {
     private static volatile long fullBlackAt, serverFollowAt;
     private static volatile String serverError;
     private static boolean heldCaptured, earlyCaptured, lateCaptured, blackCaptured, waitingCaptured, resultSceneCaptured;
+    private static final SmokeStartVote vote = new SmokeStartVote();
     private enum Phase {
-        TITLE, WORLD, PREPARED, PLAYING, PICKUP_POSITION, PICKUP, PICKUP_RELEASE, PLANT_POSITION,
+        TITLE, WORLD, PREPARED, VOTE, PLAYING, PICKUP_POSITION, PICKUP, PICKUP_RELEASE, PLANT_POSITION,
         PROMPT, DEATH, FOLLOW, RIGHT_CLICK, LEFT_CLICK, LOCK_INPUT, TARGET_DIED, NO_TEAM,
         WAITING_MENU, NEXT_ROUND, CLEANUP, DONE
     }
@@ -129,7 +130,10 @@ public final class SndSpectatorClientProbe {
                         advance(Phase.PREPARED);
                     }
                 }
-                case PREPARED -> { if (worked()) advance(Phase.PLAYING); }
+                case PREPARED -> { if (worked()) advance(Phase.VOTE); }
+                case VOTE -> {
+                    if (vote.poll(mc, room(), peers, true, name -> capture(mc, name))) advance(Phase.PLAYING);
+                }
                 case PLAYING -> {
                     if (!playing() || !value("alive").equals("true")) return;
                     if (peers.stream().anyMatch(p -> mc.level.getEntity(p.getId()) == null)) return;
@@ -337,10 +341,9 @@ public final class SndSpectatorClientProbe {
             data.getBackpacks_MAP().put(1, bag);
             data.setSelectedBackpack(1);
             require(ModeRoomInteractionService.joinRoom(member, ROOM, member == killer ? "blue" : "red").success(), "Probe room admission failed");
-            require(room().roomHandle().readyPort().orElseThrow().setPlayerReady(member, true), "Probe ready failed");
+            if (member != player) require(room().roomHandle().readyPort().orElseThrow().setPlayerReady(member, true), "Probe ready failed");
         }
         BackpackConfigRepository.save();
-        room().startGame();
         evidence.put("participants", "One actual Minecraft client, two synthetic teammates and one synthetic killer; not human multiplayer");
         evidence.put("worldSource", "Copied existing tool-deployed snd-ui-smoke; no deployment commands");
         evidence.put("teammates", List.of(mateA.getUUID().toString(), mateB.getUUID().toString()));

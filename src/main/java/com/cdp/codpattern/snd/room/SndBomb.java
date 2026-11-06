@@ -454,7 +454,7 @@ public final class SndBomb {
 
     /** Every recipient receives a separately built view; hidden objective coordinates are absent. */
     public void addSnapshot(ServerPlayer viewer, Map<String, ModePlayerValue> values) {
-        for (String key : new String[]{"bombX", "bombY", "bombZ", "bombCarrierName",
+        for (String key : new String[]{"bombX", "bombY", "bombZ", "bombCarrierName", "bombCarrierEntityId",
                 "siteAx", "siteAy", "siteAz", "siteBx", "siteBy", "siteBz", "mapDimension"}) values.remove(key);
         boolean member = viewer != null && map.checkGameHasPlayer(viewer);
         boolean attack = member && map.isAttacker(viewer);
@@ -480,6 +480,7 @@ public final class SndBomb {
                 if (carriedBy != null) {
                     visiblePosition = carriedBy.position();
                     values.put("bombCarrierName", ModePlayerValue.ofString(carriedBy.getScoreboardName()));
+                    values.put("bombCarrierEntityId", ModePlayerValue.ofInt(carriedBy.getId()));
                 }
             }
             if (visiblePosition != null) addCoordinates(values, "bomb", visiblePosition);

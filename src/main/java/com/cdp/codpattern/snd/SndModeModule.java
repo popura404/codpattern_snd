@@ -43,7 +43,7 @@ enum SndModeModule implements ModeModule {
                         new TeamDescriptor("blue", "team.codpattern_snd.blue", "team.codpattern_snd.blue.short", 0xFF61A1EF)),
                 ModeFamily.PVP_TEAM, TeamPolicy.FIXED_TEAMS, JoinPolicy.SPECTATE_AFTER_START,
                 LifecycleKind.WAVE_OR_ROUND_LOOP, ScoreboardKind.TEAM_SCORE,
-                Set.of(ModeCapability.TEAM_SELECTION, ModeCapability.READY_STATE,
+                Set.of(ModeCapability.TEAM_SELECTION, ModeCapability.READY_STATE, ModeCapability.START_VOTE,
                         ModeCapability.MATCH_END_TELEPORT, ModeCapability.ROUND_START_SPAWNS,
                         ModeCapability.MODE_SPECIFIC_MAP_FEATURES),
                 Optional.of(SndRuntimeProvider.INSTANCE), Optional.of(SndMapStorage.INSTANCE),

@@ -83,9 +83,12 @@ public final class SndHudProbe {
     private static final boolean SMALL_GUN = Boolean.getBoolean("snd.hud.smallGunCard");
     private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
     private static final boolean ROUND_SUMMARY = Boolean.getBoolean("snd.hud.roundSummary");
+    private static final boolean OPENING = Boolean.getBoolean("snd.hud.opening");
+    private static final SmokeStartVote startVote = new SmokeStartVote();
+    private static final OpeningClientProbe opening = new OpeningClientProbe();
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
-    private enum Phase { TITLE, WORLD, LOBBY_COVER, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
+    private enum Phase { TITLE, WORLD, LOBBY_COVER, START_VOTE, OPENING_FLOW, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
         DEATH, FOLLOW, THIRD_ROUND, PLANTING, PLANTED, NO_ATTACKERS, SUMMARY_PLAY, SUMMARY_BLACKOUT, SUMMARY_RESULT, EXIT, DONE }
     private static volatile Phase phase = Phase.TITLE;
     private static volatile Map<String, Object> serverView = Map.of();
@@ -134,7 +137,7 @@ public final class SndHudProbe {
         Minecraft mc = Minecraft.getInstance();
         try {
             ticks++;
-            check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(phase.ordinal() <= Phase.WORLD.ordinal() ? 210 : 40),
+            check(System.nanoTime() - entered < TimeUnit.SECONDS.toNanos(phase.ordinal() <= Phase.WORLD.ordinal() ? 210 : phase == Phase.OPENING_FLOW ? 90 : 40),
                     "Timed out at " + phase + " phase=" + roomPhase() + " score=" + score()
                             + " counts=" + (mc.player == null ? "-" : counts(mc.player)) + " target=" + value("equipmentTarget"));
             if (pending != null) {
@@ -169,7 +172,7 @@ public final class SndHudProbe {
                             next(Phase.LOBBY_COVER);
                         } else {
                             server(mc, () -> setup(mc.getSingleplayerServer()));
-                            next(Phase.KIT);
+                            next(Phase.START_VOTE);
                         }
                     }
                 }
@@ -179,7 +182,16 @@ public final class SndHudProbe {
                     capture(mc, "lobby-cover");
                     lobby.onClose();
                     server(mc, () -> setup(mc.getSingleplayerServer()));
-                    next(Phase.SUMMARY_PLAY);
+                    next(Phase.START_VOTE);
+                }
+                case START_VOTE -> {
+                    if (startVote.poll(mc, room(), peers, true, name -> capture(mc, name))) {
+                        evidence.put("voteParticipants", peers.size() + 1);
+                        next(OPENING ? Phase.OPENING_FLOW : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
+                    }
+                }
+                case OPENING_FLOW -> {
+                    if (opening.tick(mc, room(), peers, name -> capture(mc, name), evidence)) leave();
                 }
                 case KIT -> {
                     if (!roomPhase().equals("PLAYING") || !value("alive").equals("true")
@@ -453,6 +465,11 @@ public final class SndHudProbe {
 
     @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        if (phase == Phase.OPENING_FLOW && event.phase == TickEvent.Phase.END) {
+            var mc = Minecraft.getInstance();
+            try { opening.frame(mc, name -> capture(mc, name), evidence); }
+            catch (Throwable failure) { finish(mc, failure); }
+        }
         if (ROUND_SUMMARY && event.phase == TickEvent.Phase.END && !animationComplete && summaryRound >= 3) {
             var mc = Minecraft.getInstance();
             if (mc.screen == null && mc.getOverlay() == null) {
@@ -614,12 +631,16 @@ public final class SndHudProbe {
             kit.setItem_MAP("tactical", throwable("m67", p == mate ? 4 : 2));
             kit.setItem_MAP("lethal", throwable("smoke_grenade", p == mate ? 1 : 3));
             data.getBackpacks_MAP().put(1, kit);
+            if (OPENING && p == local) {
+                var second = new BackpackConfig.Backpack("Opening test / M4");
+                second.setItem_MAP("primary", BackpackConfig.itemDataP3);
+                data.getBackpacks_MAP().put(2, second);
+            }
             data.setSelectedBackpack(1);
             check(ModeRoomInteractionService.joinRoom(p, ROOM, p == enemyA || p == enemyB ? ENEMY_TEAM : OWN_TEAM).success(), "Join failed");
-            check(room().roomHandle().readyPort().orElseThrow().setPlayerReady(p, true), "Ready failed");
+            if (p != local) check(room().roomHandle().readyPort().orElseThrow().setPlayerReady(p, true), "Ready failed");
         }
         BackpackConfigRepository.save();
-        room().startGame();
         evidence.put("participants", "One actual Minecraft client and three synthetic server players, two per side");
         evidence.put("equipmentSource", "Normal round backpack distribution, LR Tactical 0.3.0, owner slot synchronization");
     }

@@ -89,6 +89,9 @@ public final class SndRoundHud {
 
         int infoWidth = Math.max(rowWidth, Math.min(178, width / 2 - 18));
         y += 2 * rowHeight + 7;
+        // The opening already displays the first round's preparation clock in the center.
+        if ("WARMUP".equals(state.phaseKey()) && SndBombClientInput.number(state, "round", 0) == 1)
+            return y + (compact ? 4 : 10);
         boolean planted = "PLANTED".equals(value(state, "bombState", "INACTIVE"));
         int ticks = planted ? SndBombClientInput.number(state, "fuseRemaining", state.remainingTimeTicks()) : state.remainingTimeTicks();
         int seconds = (Math.max(0, ticks) + 19) / 20;

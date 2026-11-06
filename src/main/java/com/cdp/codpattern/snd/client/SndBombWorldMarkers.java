@@ -7,6 +7,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -33,17 +34,20 @@ public final class SndBombWorldMarkers {
         RenderSystem.disableDepthTest();
         RenderSystem.disableCull();
         try {
-            String state = SndBombClientInput.value(snapshot, "bombState", "INACTIVE");
-            if (!state.equals("PLANTED")) {
-                marker(event, snapshot, "siteA", Component.translatable("hud.codpattern_snd.marker.site", "A"), 1.6, SndTheme.LIGHT);
-                marker(event, snapshot, "siteB", Component.translatable("hud.codpattern_snd.marker.site", "B"), 1.6, SndTheme.LIGHT);
-            }
-            if (state.equals("GROUND") || state.equals("PLANTED") || state.equals("CARRIED")) {
-                // Do not cover the local player's crosshair with their own carried-bomb label.
-                if (!state.equals("CARRIED") || !SndBombClientInput.value(snapshot, "bombCarrying", "false").equals("true")) {
-                    Component label = Component.translatable("hud.codpattern_snd.marker." + state.toLowerCase(java.util.Locale.ROOT),
-                            SndBombClientInput.value(snapshot, "bombSite", ""));
-                    marker(event, snapshot, "bomb", label, state.equals("CARRIED") ? 2.2 : .8, SndTheme.ACCENT);
+            boolean attacking = "attack".equals(SndBombClientInput.value(snapshot, "role", ""));
+            String siteLabel = "hud.codpattern_snd.marker." + (attacking ? "attack_site" : "defend_site");
+            marker(event, position(snapshot, "siteA"), Component.translatable(siteLabel, "A"), 1.6, SndTheme.LIGHT);
+            marker(event, position(snapshot, "siteB"), Component.translatable(siteLabel, "B"), 1.6, SndTheme.LIGHT);
+            String state = SndBombClientInput.value(snapshot, "bombState", "");
+            if (attacking && "GROUND".equals(state)) {
+                marker(event, position(snapshot, "bomb"), Component.translatable("hud.codpattern_snd.marker.ground"), 1, SndTheme.ACCENT);
+            } else if (attacking && "CARRIED".equals(state) && !"true".equals(SndBombClientInput.value(snapshot, "bombCarrying", ""))) {
+                var id = SndBombClientInput.number(snapshot, "bombCarrierEntityId", -1);
+                var carrier = id < 0 ? null : mc.level.getEntity(id);
+                if (carrier == null || carrier != event.getCamera().getEntity()) {
+                    var position = carrier == null ? position(snapshot, "bomb") : carrier.getPosition(event.getPartialTick());
+                    marker(event, position, Component.translatable("hud.codpattern_snd.marker.carried"),
+                            carrier == null ? 2.2 : carrier.getBbHeight() + .4, 0xFF92DFCB);
                 }
             }
             mc.renderBuffers().bufferSource().endBatch();
@@ -54,14 +58,13 @@ public final class SndBombWorldMarkers {
         }
     }
 
-    private static void marker(RenderLevelStageEvent event, ModeRuntimeStateSnapshot snapshot, String prefix,
+    private static void marker(RenderLevelStageEvent event, Vec3 point,
                                Component label, double offset, int color) {
-        Vec3 point = position(snapshot, prefix);
         if (point == null) return;
         Minecraft mc = Minecraft.getInstance();
         Vec3 relative = point.add(0, offset, 0).subtract(event.getCamera().getPosition());
         double distance = relative.length();
-        if (distance < .2 || distance > 512) return;
+        if (distance < .2) return;
         var look = event.getCamera().getLookVector();
         Vec3 forward = new Vec3(look.x(), look.y(), look.z());
         double depth = relative.dot(forward);
@@ -69,14 +72,32 @@ public final class SndBombWorldMarkers {
         var pose = event.getPoseStack();
         pose.pushPose();
         try {
-            pose.translate(relative.x, relative.y, relative.z);
+            // Draw along the same sightline inside the camera's far plane. The distance label
+            // still uses the real target, including objectives beyond entity/chunk tracking.
+            double projection = Math.min(1, 12 / distance);
+            pose.translate(relative.x * projection, relative.y * projection, relative.z * projection);
             pose.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
             // Perspective uses forward depth, so nearby labels retain the same readable screen size.
-            float scale = (float)Math.min(.25, depth * .0025);
+            float scale = (float)(depth * projection * .0036);
             pose.scale(-scale, -scale, scale);
-            Component text = Component.translatable("hud.codpattern_snd.marker.distance", label, Math.round(distance));
-            mc.font.drawInBatch(text, -mc.font.width(text) / 2f, 0, color, false, pose.last().pose(),
-                    mc.renderBuffers().bufferSource(), Font.DisplayMode.SEE_THROUGH, 0x99221A16, LightTexture.FULL_BRIGHT);
+            var buffer = mc.renderBuffers().bufferSource();
+            Component meters = Component.translatable("hud.codpattern_snd.marker.meters", Math.round(distance));
+            // Flush a single translucent plate before the two text lines. Batching Font's
+            // per-line background with see-through glyphs can paint it over the lettering.
+            var plate = RenderType.textBackgroundSeeThrough();
+            var quad = buffer.getBuffer(plate);
+            var matrix = pose.last().pose();
+            float edge = Math.max(mc.font.width(label), mc.font.width(meters)) / 2f + 3;
+            float top = -mc.font.lineHeight - 2, bottom = mc.font.lineHeight + 2;
+            quad.vertex(matrix, -edge, top, 0).color(24, 21, 19, 158).uv2(LightTexture.FULL_BRIGHT).endVertex();
+            quad.vertex(matrix, -edge, bottom, 0).color(24, 21, 19, 158).uv2(LightTexture.FULL_BRIGHT).endVertex();
+            quad.vertex(matrix, edge, bottom, 0).color(24, 21, 19, 158).uv2(LightTexture.FULL_BRIGHT).endVertex();
+            quad.vertex(matrix, edge, top, 0).color(24, 21, 19, 158).uv2(LightTexture.FULL_BRIGHT).endVertex();
+            buffer.endBatch(plate);
+            mc.font.drawInBatch(label, -mc.font.width(label) / 2f, -mc.font.lineHeight, 0xEB000000 | (color & 0xFFFFFF),
+                    false, matrix, buffer, Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT);
+            mc.font.drawInBatch(meters, -mc.font.width(meters) / 2f, 1, 0xDCFFF7EB, false, matrix, buffer,
+                    Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT);
         } finally { pose.popPose(); }
     }
 

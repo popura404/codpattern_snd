@@ -2,7 +2,7 @@
 gradle.beforeProject { p ->
     p.afterEvaluate {
         def smoke = p.sourceSets.create('sndC4Smoke') {
-            java.setSrcDirs([p.file('src/clientSmoke/java')])
+            java.setSrcDirs([p.file('src/clientSmoke/java'), p.file('src/voteSmoke/java')])
             compileClasspath = p.sourceSets.main.runtimeClasspath
             runtimeClasspath = output + compileClasspath
         }

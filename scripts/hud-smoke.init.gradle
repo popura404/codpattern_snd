@@ -2,7 +2,7 @@
 gradle.beforeProject { p ->
     p.afterEvaluate {
         def smoke = p.sourceSets.create('sndHudSmoke') {
-            java.setSrcDirs([p.file('src/hudSmoke/java')])
+            java.setSrcDirs([p.file('src/hudSmoke/java'), p.file('src/voteSmoke/java')])
             compileClasspath = p.sourceSets.main.runtimeClasspath
             runtimeClasspath = output + compileClasspath
         }
@@ -18,6 +18,7 @@ gradle.beforeProject { p ->
         run.property 'snd.hud.smallGunCard', smallGunCard.toString()
         run.property 'snd.hud.stockGun', stockGun.toString()
         run.property 'snd.hud.roundSummary', p.hasProperty('hudSmokeRoundSummary').toString()
+        run.property 'snd.hud.opening', p.hasProperty('hudSmokeOpening').toString()
         run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280', '--height', (smallGunCard || stockGun) ? '480' : '720'
         run.mods.maybeCreate('codpattern_snd').source(smoke)
         def lrJar = p.file(p.findProperty('hudLrJar') ?:

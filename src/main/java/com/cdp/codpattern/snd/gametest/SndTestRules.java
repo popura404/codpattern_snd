@@ -1,15 +1,29 @@
 package com.cdp.codpattern.snd.gametest;
 
 import com.cdp.codpattern.snd.SndMatchRules;
+import com.cdp.codpattern.snd.room.SndMap;
+import net.minecraft.server.level.ServerPlayer;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import net.minecraftforge.common.ForgeConfigSpec;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 
 /** Short match clocks without writing the server's auto-saved config or racing its file watcher. */
 final class SndTestRules {
     private SndTestRules() { }
+
+    static void unanimousStart(SndMap map, List<ServerPlayer> players) {
+        var voters = players.stream().filter(map::checkGameHasPlayer).toList();
+        var vote = map.roomHandle().votePort().orElseThrow();
+        if (voters.isEmpty() || !vote.initiateStartVote(voters.get(0).getUUID()))
+            throw new IllegalStateException("Ready fixture could not open the start vote");
+        long id = map.activeStartVoteId().orElseThrow();
+        for (ServerPlayer player : voters) vote.submitVoteResponse(player.getUUID(), id, true);
+        if (map.activeStartVoteId().isPresent() || !map.isPreparing())
+            throw new IllegalStateException("Unanimous vote did not start the countdown");
+    }
 
     static synchronized void withSettings(Map<String, Integer> overrides, Runnable action) {
         try {

@@ -1,0 +1,23 @@
+// Render deterministic recipient snapshots in a real, isolated Forge client.
+gradle.beforeProject { p ->
+    p.afterEvaluate {
+        def probe = p.sourceSets.create('sndMarkerSmoke') {
+            java.setSrcDirs([p.file('src/markerSmoke/java')])
+            compileClasspath = p.sourceSets.main.runtimeClasspath
+            runtimeClasspath = output + compileClasspath
+        }
+        def dir = p.file(p.findProperty('markerSmokeDir') ?: 'build/objective-marker-render')
+        def run = p.minecraft.runs.getByName('client')
+        run.workingDirectory dir
+        run.property 'snd.marker.dir', dir.absolutePath
+        run.args '--width', '1280', '--height', '720'
+        run.mods.maybeCreate('codpattern_snd').source(probe)
+        p.tasks.matching { it.name == 'runClient' }.configureEach {
+            dependsOn p.tasks.named(probe.classesTaskName)
+            doFirst {
+                assert dir.canonicalFile.toPath().startsWith(p.layout.buildDirectory.get().asFile.canonicalFile.toPath())
+                assert new File(dir, 'saves/snd-smoke/level.dat').isFile(): 'Prepare a copied smoke world first'
+            }
+        }
+    }
+}

@@ -98,6 +98,7 @@ public final class C4ClientProbe {
     private static boolean peerHolding;
     private static int peerHeartbeat;
     private static String firstGeneration;
+    private static SmokeStartVote vote;
     private static ItemStack previewOriginal;
     private static int previewSelected;
     private static boolean plantMiddleCaptured, plantLateCaptured, cancelExitCaptured, defuseMiddleCaptured;
@@ -106,7 +107,7 @@ public final class C4ClientProbe {
     private static int plantViewChecks, defuseViewChecks, defusePresentationChecks;
     private static final List<String> peerDiagnostics = new CopyOnWriteArrayList<>();
     private enum Phase {
-        TITLE, WORLD, FIXTURE, PREVIEW_HELD, PREVIEW_GUI, PREVIEW_RESTORE, GROUND_LOOK, SELECT, JOIN, CHECK_JOIN, TEAM, CHECK_TEAM, OPPONENT, READY,
+        TITLE, WORLD, FIXTURE, PREVIEW_HELD, PREVIEW_GUI, PREVIEW_RESTORE, GROUND_LOOK, SELECT, JOIN, CHECK_JOIN, TEAM, CHECK_TEAM, OPPONENT, READY, VOTE,
         PLAYING, PICKUP_POSITION, PICKUP, PICKUP_RELEASE, PLANT_POSITION, PLANT_PARTIAL,
         PLANT_CANCEL, PLANT_COMPLETE, PLANTED, KILL_ATTACKER, WATCH_FUSE, EXPLODED, EXPLOSION_RESULT,
         RESET, RESET_WAIT, PEER_PLANT, DEFUSE_POSITION, DEFUSE, DEFUSED, DEFUSE_RESULT, CLEANUP, LEAVE, CHECK_LEAVE, DONE
@@ -215,8 +216,12 @@ public final class C4ClientProbe {
                 case READY -> {
                     if (!clickTranslation(mc.screen, "screen.codpattern.room.ready")) return;
                     evidence.put("match" + match + "Ready", "Real room Ready button; opposing player is a synthetic ServerPlayer");
-                    mc.setScreen(null);
-                    advance(Phase.PLAYING);
+                    vote = new SmokeStartVote();
+                    advance(Phase.VOTE);
+                }
+                case VOTE -> {
+                    if (vote.poll(mc, room(), List.of(opponent), false, name -> screenshot(mc, "match" + match + "-" + name)))
+                        advance(Phase.PLAYING);
                 }
                 case PLAYING -> {
                     if (!playing() || !value("alive").equals("true")) return;

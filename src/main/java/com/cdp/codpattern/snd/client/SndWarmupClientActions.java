@@ -27,7 +27,11 @@ public final class SndWarmupClientActions {
         if (player == null || player != Minecraft.getInstance().player) return false;
         String room = ClientMatchState.roomContextName();
         return room != null && room.startsWith(SndAddon.GAME_TYPE + "|")
-                && ClientModeRuntimeState.snapshot(room).filter(state -> "WARMUP".equals(state.phaseKey())).isPresent();
+                && ClientModeRuntimeState.snapshot(room).filter(state -> preparing(state.phaseKey())).isPresent();
+    }
+
+    private static boolean preparing(String phase) {
+        return "COUNTDOWN".equals(phase) || "WARMUP".equals(phase);
     }
 
     public static boolean combatBlocked(Entity player) {
@@ -35,7 +39,7 @@ public final class SndWarmupClientActions {
         if (SndSpectatorClient.controlled()) return true;
         String room = ClientMatchState.roomContextName();
         return room != null && room.startsWith(SndAddon.GAME_TYPE + "|")
-                && ClientModeRuntimeState.snapshot(room).filter(state -> "WARMUP".equals(state.phaseKey())
+                && ClientModeRuntimeState.snapshot(room).filter(state -> preparing(state.phaseKey())
                 || "true".equals(state.playerValues().getOrDefault("interacting",
                     com.cdp.codpattern.app.match.model.ModePlayerValue.ofBoolean(false)).value())).isPresent();
     }

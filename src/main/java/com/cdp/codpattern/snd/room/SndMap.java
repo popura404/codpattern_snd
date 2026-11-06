@@ -26,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -49,7 +50,7 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
         rounds = new SndRounds(this);
         room = new SndRoom(this);
         handle = ModeRoomHandle.builder(roomId, room, room)
-                .withTeam(room).withRoster(room.roster).withReady(rounds).withRespawnPolicy(rounds)
+                .withTeam(room).withRoster(room.roster).withReady(rounds).withVote(rounds.vote).withRespawnPolicy(rounds)
                 .withTick(rounds).withCombatEvents(rounds).withKitDistribution(rounds).withRuntimeState(rounds)
                 .withMapEdit(ModeEndTeleportSupport.editor(this::matchEndTeleportPoint, this::setMatchEndTeleportPoint))
                 .build();
@@ -67,6 +68,7 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public boolean isAttacker(ServerPlayer player) { return rounds.isAttacker(player); }
     public UUID matchGeneration() { return rounds.matchGeneration(); }
     public int currentRound() { return rounds.currentRound(); }
+    public OptionalLong activeStartVoteId() { return rounds.vote.activeId(); }
     void syncRuntimeState(ServerPlayer viewer) {
         ModNetworkChannel.sendToPlayer(new ModeRuntimeStatePacket(rounds.runtimeStateSnapshot(viewer)), viewer);
     }
@@ -169,7 +171,7 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     }
 
     @Override public void syncToClient() { room.roster.sync(); }
-    @Override public void startGame() { rounds.tryStart(); }
+    @Override public void startGame() { rounds.vote.startApprovedMatch(); }
     @Override public boolean victoryGoal() { return false; }
     @Override public void victory() { }
     @Override public void resetGame() { termination().finishNormally(this); }

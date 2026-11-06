@@ -45,7 +45,7 @@ import java.util.function.BooleanSupplier;
 public final class SndSpectatorGameTests {
     private SndSpectatorGameTests() { }
 
-    @GameTest(template = "empty", batch = "snd_spectator_transition", timeoutTicks = 400)
+    @GameTest(template = "empty", batch = "snd_spectator_transition", timeoutTicks = 800)
     public static void fourSecondDeathCameraRequiresRenderedBlackAcknowledgement(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper);
         var s = new Script(f);
@@ -102,7 +102,7 @@ public final class SndSpectatorGameTests {
         s.run();
     }
 
-    @GameTest(template = "empty", batch = "snd_spectator_targets", timeoutTicks = 500)
+    @GameTest(template = "empty", batch = "snd_spectator_targets", timeoutTicks = 900)
     public static void cyclingStaysOnLivingTeammatesAndRejectsStaleRequests(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper);
         var s = new Script(f);
@@ -177,7 +177,7 @@ public final class SndSpectatorGameTests {
         s.run();
     }
 
-    @GameTest(template = "empty", batch = "snd_spectator_cleanup", timeoutTicks = 300)
+    @GameTest(template = "empty", batch = "snd_spectator_cleanup", timeoutTicks = 700)
     public static void leavingRejoiningAndEndingClearEverySpectatorSession(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper);
         var s = new Script(f);
@@ -321,7 +321,7 @@ public final class SndSpectatorGameTests {
             for (var player : players) if (map.checkGameHasPlayer(player))
                 check(map.roomHandle().readyPort().orElseThrow().setPlayerReady(player, true), "Ready failed");
             SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 60,
-                    "ROUND_RESULT", 5, "MATCH_RESULT", 5, "WINS", 6), map::startGame);
+                    "ROUND_RESULT", 5, "MATCH_RESULT", 5, "WINS", 6), () -> SndTestRules.unanimousStart(map, players));
             check(map.isPreparing(), "Spectator fixture did not start");
         }
         void kill(ServerPlayer player) {

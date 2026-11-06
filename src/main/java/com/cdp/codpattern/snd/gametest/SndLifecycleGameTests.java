@@ -23,6 +23,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -51,8 +53,130 @@ import java.util.UUID;
 public final class SndLifecycleGameTests {
     private SndLifecycleGameTests() { }
 
+    @GameTest(template = "empty", batch = "snd_solo_start_vote", timeoutTicks = 660)
+    public static void startVotesRequireConsentAndAllowSoloRounds(GameTestHelper helper) throws Exception {
+        var run = new Run(helper);
+        var check = new StartVoteCheck(run);
+        try {
+            run.prepareBackpacks();
+            // Separate the other fixture players from the origin used for admission/recovery.
+            for (int i = 1; i < run.players.size(); i++) {
+                var spot = run.home.offset(0, 0, i);
+                run.players.get(i).moveTo(spot.getX() + .5, spot.getY(), spot.getZ() + .5);
+            }
+            run.join(run.red, "red");
+            run.join(run.blue, "red");
+            run.ready(run.red, true);
+            run.ready(run.blue, true);
+            helper.onEachTick(check::tick);
+        } catch (RuntimeException | Error failure) {
+            run.cleanup();
+            throw failure;
+        }
+    }
+
+    private static final class StartVoteCheck {
+        final Run run;
+        int stage;
+        long timeoutVote, deadline;
+        Vec3 origin;
+        StartVoteCheck(Run run) { this.run = run; }
+        void require(boolean condition, String message) { run.helper.assertTrue(condition, message); }
+        long now() { return run.helper.getLevel().getServer().overworld().getGameTime(); }
+        long openVote() {
+            ModeRoomInteractionService.initiateStartVote(run.red);
+            require(run.phase().equals("START_VOTE"), "Room's normal start request did not open the vote");
+            return run.map.activeStartVoteId().orElseThrow();
+        }
+        void tick() {
+            if (run.closed) return;
+            try {
+                switch (stage) {
+                    case 0 -> {
+                        if (run.helper.getTick() < 12) return;
+                        run.map.startGame();
+                        require(run.phase().equals("WAITING") && run.text("canStartVote").equals("true"),
+                                "All-ready teammates must still wait for an explicit vote");
+                        long rejected = openVote();
+                        ModeRoomInteractionService.submitVoteResponse(run.red, rejected, true);
+                        ModeRoomInteractionService.submitVoteResponse(run.red, rejected, true);
+                        require(run.phase().equals("START_VOTE"), "One voter counted twice");
+                        ModeRoomInteractionService.submitVoteResponse(run.blue, rejected, false);
+                        require(run.phase().equals("WAITING"), "A veto must end the vote");
+
+                        long cancelled = openVote();
+                        run.ready(run.blue, false);
+                        require(run.phase().equals("WAITING") && run.text("canStartVote").equals("false"),
+                                "Withdrawing readiness must invalidate the vote");
+                        ModeRoomInteractionService.submitVoteResponse(run.red, cancelled, true);
+                        run.ready(run.blue, true);
+                        long interrupted = openVote();
+                        ModeRoomInteractionService.submitVoteResponse(run.red, interrupted, true);
+                        run.leave(run.blue);
+                        require(run.phase().equals("WAITING"), "Departure must invalidate the existing electorate");
+
+                        timeoutVote = openVote();
+                        deadline = now() + 300;
+                        stage++;
+                    }
+                    case 1 -> {
+                        if (run.phase().equals("START_VOTE")) {
+                            require(now() <= deadline, "The vote never timed out");
+                            return;
+                        }
+                        require(run.phase().equals("WAITING") && now() >= deadline - 1, "Vote ended before its 15-second deadline");
+                        long solo = openVote();
+                        ModeRoomInteractionService.submitVoteResponse(run.red, timeoutVote, true);
+                        require(run.map.activeStartVoteId().orElseThrow() == solo, "An expired answer affected the new solo vote");
+                        origin = run.red.position();
+                        SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "ACTION", 2),
+                                () -> ModeRoomInteractionService.submitVoteResponse(run.red, solo, true));
+                        require(run.phase().equals("COUNTDOWN") && run.integer("round") == 0
+                                && run.snapshot(run.red).remainingTimeTicks() == 200, "The accepted solo vote skipped the ten-second countdown");
+                        require(run.map.activeStartVoteId().isEmpty(), "A passed vote must close");
+                        deadline = now() + 200;
+                        stage++;
+                    }
+                    case 2 -> {
+                        if (run.phase().equals("COUNTDOWN")) {
+                            require(now() <= deadline && run.red.position().equals(origin)
+                                    && run.red.getInventory().getItem(0).isEmpty(), "Countdown moved or equipped its solo voter");
+                            return;
+                        }
+                        require(run.phase().equals("WARMUP") && now() >= deadline && run.red.blockPosition().equals(run.attack),
+                                "The solo attacker must deploy only when countdown ends");
+                        require(run.red.getInventory().getItem(0).isEmpty(), "Warmup issued the kit early");
+                        stage++;
+                    }
+                    case 3 -> {
+                        if (run.phase().equals("WARMUP")) return;
+                        var state = run.snapshot(run.red);
+                        require(state.phaseKey().equals("PLAYING") && run.red.getInventory().getItem(0).is(Items.DIAMOND)
+                                && run.integer("redAlive") == 1 && run.integer("blueAlive") == 0, "Solo player could not enter combat");
+                        deadline = state.revision() + state.remainingTimeTicks();
+                        stage++;
+                    }
+                    case 4 -> {
+                        if (run.phase().equals("PLAYING")) {
+                            require(now() <= deadline, "The solo action timer did not expire");
+                            return;
+                        }
+                        require(now() >= deadline && run.phase().equals("ROUND_END") && run.text("roundReason").equals("timeout"),
+                                "An empty defender team must not end the round before the action timer");
+                        run.cleanup();
+                        run.helper.succeed();
+                    }
+                    default -> throw new AssertionError(stage);
+                }
+            } catch (RuntimeException | Error failure) {
+                run.cleanup();
+                throw failure;
+            }
+        }
+    }
+
     // The separate batch avoids another test's deliberate global map-data reload.
-    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1000)
+    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1500)
     public static void sixWinsSwapSidesAndRestoreBeforeReopening(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         try {
@@ -64,7 +188,7 @@ public final class SndLifecycleGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "snd_warmup", timeoutTicks = 700)
+    @GameTest(template = "empty", batch = "snd_warmup", timeoutTicks = 1320)
     public static void firstPreparationLastsFifteenSecondsAndLocksUntilCombat(GameTestHelper helper) throws Exception {
         var check = new WarmupCheck(new Run(helper));
         try {
@@ -97,7 +221,10 @@ public final class SndLifecycleGameTests {
             run.ready(run.red, true);
             run.ready(run.blue, true);
             firstReadyAt = now();
-            helper.assertTrue(run.phase().equals("WAITING"), "Readiness must enter preparation through the room tick route");
+            helper.assertTrue(run.phase().equals("WAITING"), "Readiness alone must not start a match");
+            SndTestRules.unanimousStart(run.map, run.players);
+            helper.assertTrue(run.phase().equals("COUNTDOWN") && run.snapshot(run.red).remainingTimeTicks() == 200,
+                    "The vote must open a ten-second deployment countdown before teleport");
         }
 
         long now() { return helper.getLevel().getServer().overworld().getGameTime(); }
@@ -105,10 +232,10 @@ public final class SndLifecycleGameTests {
         void tick() {
             if (run.closed) return;
             try {
-                helper.assertTrue(helper.getTick() < 690, "Preparation check timed out in stage " + stage);
+                helper.assertTrue(helper.getTick() < 1310, "Preparation check timed out in stage " + stage);
                 switch (stage) {
                     case 0 -> {
-                        if (run.phase().equals("WAITING")) return;
+                        if (run.phase().equals("COUNTDOWN")) return;
                         preparation(300);
                         run.selectBag(run.red, 2);
                         helper.assertTrue(run.red.getInventory().getItem(8).is(Items.GOLD_INGOT)
@@ -127,7 +254,7 @@ public final class SndLifecycleGameTests {
                             return;
                         }
                         helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline
-                                        && now() - firstReadyAt >= 300,
+                                        && now() - firstReadyAt >= 500,
                                 "First preparation ended before fifteen full server seconds");
                         helper.assertTrue(run.red.getInventory().getItem(0).is(Items.IRON_INGOT),
                                 "The backpack selected during preparation must be issued in this round");
@@ -169,10 +296,11 @@ public final class SndLifecycleGameTests {
                         run.assertRecovered(run.red, true);
                         run.ready(run.red, true);
                         run.ready(run.blue, true);
+                        SndTestRules.unanimousStart(run.map, run.players);
                         stage = 7;
                     }
                     case 7 -> {
-                        if (run.phase().equals("WAITING")) return;
+                        if (run.phase().equals("COUNTDOWN")) return;
                         preparation(300);
                         run.ready(run.blue, false);
                         helper.assertTrue(run.phase().equals("WAITING") && !run.map.isPreparing(),
@@ -185,14 +313,15 @@ public final class SndLifecycleGameTests {
                         unanchored(run.red);
                         run.ready(run.red, true);
                         run.ready(run.blue, true);
+                        SndTestRules.unanimousStart(run.map, run.players);
                         stage = 9;
                     }
                     case 9 -> {
-                        if (run.phase().equals("WAITING")) return;
+                        if (run.phase().equals("COUNTDOWN")) return;
                         preparation(300);
                         run.leave(run.red);
-                        helper.assertTrue(run.phase().equals("WAITING") && !run.map.checkGameHasPlayer(run.red),
-                                "Leaving must cancel initial preparation and detach the player");
+                        helper.assertTrue(run.phase().equals("WARMUP") && !run.map.checkGameHasPlayer(run.red),
+                                "Leaving releases that player while the remaining teammate continues preparing");
                         freePosition = run.red.position().add(1, 0, 0);
                         run.red.moveTo(freePosition.x, freePosition.y, freePosition.z);
                         stage = 10;
@@ -308,7 +437,7 @@ public final class SndLifecycleGameTests {
             run.ready(run.red, true);
             run.ready(run.blue, true);
             run.fastStart();
-            helper.assertTrue(run.phase().equals("WARMUP"), "Recovery fixture must own an active match");
+            helper.assertTrue(run.phase().equals("COUNTDOWN"), "Recovery fixture must own an active match");
             var generation = run.termination.generation(run.map.roomId());
             level.setBlockAndUpdate(run.home.below(), Blocks.AIR.defaultBlockState());
             level.setBlockAndUpdate(run.exit.below(), Blocks.AIR.defaultBlockState());
@@ -336,7 +465,7 @@ public final class SndLifecycleGameTests {
             run.ready(run.red, true);
             run.ready(run.blue, true);
             run.fastStart();
-            helper.assertTrue(run.phase().equals("WARMUP") && !generation.equals(run.termination.generation(run.map.roomId())),
+            helper.assertTrue(run.phase().equals("COUNTDOWN") && !generation.equals(run.termination.generation(run.map.roomId())),
                     "Recovered room must start a new lifecycle");
             helper.succeed();
         } finally {
@@ -352,6 +481,7 @@ public final class SndLifecycleGameTests {
         final SndMap map;
         final RoomTerminationService termination;
         final ServerPlayer red, blue, late;
+        final List<Packet<?>> redPackets = new ArrayList<>();
         final List<ServerPlayer> players;
         final BlockPos home, attack, defend, exit;
         UUID firstGeneration;
@@ -390,7 +520,7 @@ public final class SndLifecycleGameTests {
                     Optional.of(new AreaData(home.offset(6, 0, 5), home.offset(7, 2, 6))), Optional.of(point(exit))));
             FPSMCore.getInstance().registerMap(map.getGameType(), map);
             termination = RoomTerminationService.get(level.getServer());
-            red = SndRoomGameTests.player(helper, "snd-red", new ArrayList<>());
+            red = SndRoomGameTests.player(helper, "snd-red", redPackets);
             blue = SndRoomGameTests.player(helper, "snd-blue", new ArrayList<>());
             late = SndRoomGameTests.player(helper, "snd-late", new ArrayList<>());
             players = List.of(red, blue, late);
@@ -426,7 +556,7 @@ public final class SndLifecycleGameTests {
             join(red, "red");
             ready(red, true);
             map.startGame();
-            helper.assertTrue(phase().equals("WAITING"), "A single team cannot start");
+            helper.assertTrue(phase().equals("WAITING"), "Direct start must not bypass a vote, even for one player");
             join(blue, "blue");
             map.startGame();
             helper.assertTrue(phase().equals("WAITING"), "An unready player must prevent start");
@@ -435,7 +565,7 @@ public final class SndLifecycleGameTests {
                     "The real gun preset must be editable while waiting, to prove the later combat rejection");
             ready(blue, true);
             fastStart();
-            helper.assertTrue(phase().equals("WARMUP"), "Both ready teams enter warmup");
+            helper.assertTrue(phase().equals("COUNTDOWN"), "Both teams voted to enter the deployment countdown");
             helper.assertTrue(!AttachmentEditSessionManager.hasSession(red.getUUID())
                             && red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Starting warmup must restore and close an open refit preview");
             helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) == 0, "Warmup locks movement");
@@ -456,19 +586,19 @@ public final class SndLifecycleGameTests {
         /** Apply supported server settings only while taking a match snapshot, then restore them. */
         void fastStart() {
             SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2,
-                    "ROUND_RESULT", 3, "MATCH_RESULT", 1, "WINS", 6), map::startGame);
+                    "ROUND_RESULT", 3, "MATCH_RESULT", 1, "WINS", 6), () -> SndTestRules.unanimousStart(map, players));
         }
 
         void tick() {
             if (closed) return;
             try {
-                helper.assertTrue(helper.getTick() < 990, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
+                helper.assertTrue(helper.getTick() < 1490, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
                 switch (stage) {
                     case 0 -> playSixWins();
                     case 1 -> waitForNormalRecovery();
-                    case 2 -> verifyTimeoutAndForfeit();
-                    case 3 -> waitForForfeitRecovery();
-                    case 4 -> verifyAutomaticReadyStart();
+                    case 2 -> verifyTimeoutBeforeTeamLeaves();
+                    case 3 -> verifyRemainingPlayer();
+                    case 4 -> verifyReadyLobby();
                     default -> throw new AssertionError(stage);
                 }
             } catch (RuntimeException | Error failure) {
@@ -566,6 +696,8 @@ public final class SndLifecycleGameTests {
                         "Six wins must finish the match");
                 helper.assertTrue(resultRound == 5 && text("switchSidesNextRound").equals("false"),
                         "A decisive sixth round must show the final result with no next-round notice");
+                helper.assertTrue(redPackets.stream().filter(ClientboundSetTitleTextPacket.class::isInstance).count() == 1,
+                        "Six rounds of one match must send the opening title only once");
                 endedObserved = true;
                 stage = 1;
             }
@@ -592,51 +724,53 @@ public final class SndLifecycleGameTests {
             stage = 2;
         }
 
-        void verifyTimeoutAndForfeit() {
+        void verifyTimeoutBeforeTeamLeaves() {
             if (phase().equals("ROUND_END")) {
                 helper.assertTrue(integer("round") == 1 && integer("blueScore") == 1 && integer("redScore") == 0,
                         "Action timeout awards the defending team exactly once");
                 timeoutObserved = true;
-                // Emptying one team between rounds must end the match instead of looping empty rounds.
+                // The remaining player must get a normal second round, even with no opponents.
                 leave(blue);
                 leave(late);
                 stage = 3;
             }
         }
 
-        void waitForForfeitRecovery() {
-            if (phase().equals("ENDED")) {
-                helper.assertTrue(text("roundWinner").equals("red"), "The remaining team wins by forfeit");
-            }
-            if (!phase().equals("WAITING")) return;
-            helper.assertTrue(timeoutObserved, "Timeout branch was not exercised");
+        void verifyRemainingPlayer() {
+            if (!phase().equals("ROUND_END") || integer("round") != 2) return;
+            helper.assertTrue(timeoutObserved && text("roundReason").equals("timeout")
+                            && integer("blueScore") == 2,
+                    "An empty opposing side must let the action clock expire instead of immediately forfeiting");
+            var end = termination.forceEnd(helper.getLevel().getServer().createCommandSourceStack(), map.roomId(),
+                    termination.generation(map.roomId()));
+            helper.assertTrue(end.outcome() == ForceEndCoordinator.Outcome.COMPLETED, "Solo match cleanup failed");
             assertRecovered(red, true);
             leave(red);
             helper.assertTrue(map.deletionMembers().isEmpty() && !termination.hasLease(map.roomId()), "Final exit must release empty room");
-            // Reopening and disconnecting during first warmup must cancel and restore the remaining member.
+            // Leaving the countdown does not cancel a match for the remaining player.
             join(red, "red");
             join(blue, "blue");
             ready(red, true);
             ready(blue, true);
             fastStart();
             map.onPlayerLoggedOut(blue);
-            helper.assertTrue(phase().equals("WAITING") && !map.checkGameHasPlayer(blue), "Disconnect must cancel initial warmup");
-            assertRecovered(red, true);
+            helper.assertTrue(phase().equals("COUNTDOWN") && !map.checkGameHasPlayer(blue),
+                    "Disconnect during deployment must leave the remaining player in the countdown");
             leave(red);
             helper.assertTrue(map.deletionMembers().isEmpty() && !termination.hasLease(map.roomId()), "Disconnected lobby leaked a lifecycle lease");
             join(red, "red");
             join(blue, "blue");
             ready(red, true);
             ready(blue, true);
-            // Do not invoke startGame here. The core's next room tick must discover readiness.
+            // Leave everyone ready without a vote: shared room ticks must not start another match.
             helper.assertTrue(phase().equals("WAITING"), "Preparing should wait for the shared tick route");
+            warmupStarted = helper.getTick();
             stage = 4;
         }
 
-        void verifyAutomaticReadyStart() {
-            if (phase().equals("WAITING")) return;
-            helper.assertTrue(phase().equals("WARMUP") && integer("round") == 1,
-                    "All-ready lobby must start automatically through the core room tick route");
+        void verifyReadyLobby() {
+            helper.assertTrue(phase().equals("WAITING") && integer("round") == 0, "The lobby started without a vote");
+            if (helper.getTick() - warmupStarted < 20) return;
             cleanup();
             helper.succeed();
         }

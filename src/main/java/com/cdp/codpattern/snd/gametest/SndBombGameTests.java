@@ -68,7 +68,7 @@ import java.util.function.BooleanSupplier;
 public final class SndBombGameTests {
     private SndBombGameTests() { }
 
-    @GameTest(template = "empty", batch = "snd_bomb_geometry_movement", timeoutTicks = 600)
+    @GameTest(template = "empty", batch = "snd_bomb_geometry_movement", timeoutTicks = 1000)
     public static void flatSitesDefuseCylinderAndMovementLockIncludeReleaseGrace(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 30, 5, 5, 15);
         var s = new Script(f);
@@ -255,7 +255,7 @@ public final class SndBombGameTests {
         throw new NoSuchFieldException(mapped + " / " + srg);
     }
 
-    @GameTest(template = "empty", batch = "snd_bomb_explosion", timeoutTicks = 800)
+    @GameTest(template = "empty", batch = "snd_bomb_explosion", timeoutTicks = 1200)
     public static void pickupDropsStayUniqueAndPlantedBombSurvivesAttackers(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 30, 1, 1, 3);
         var oldGeneration = new UUID[1];
@@ -289,6 +289,7 @@ public final class SndBombGameTests {
             f.pickup(f.red);
             f.pickup(f.red2);
             f.check(f.flag(f.red, "bombCarrying") && !f.flag(f.red2, "bombCarrying"), "Competing pickup created two carriers");
+            f.check(f.number(f.red2, "bombCarrierEntityId") == f.red.getId(), "Protect marker must follow the actual carrier");
             f.privateBeforePlant();
             f.move(f.red, f.a);
             f.kill(f.red);
@@ -363,7 +364,7 @@ public final class SndBombGameTests {
         s.run();
     }
 
-    @GameTest(template = "empty", batch = "snd_bomb_defuse", timeoutTicks = 1000)
+    @GameTest(template = "empty", batch = "snd_bomb_defuse", timeoutTicks = 1400)
     public static void plantAndDefuseNeedContinuousEligibleInput(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 30, 1, 2, 10);
         var s = new Script(f);
@@ -479,7 +480,7 @@ public final class SndBombGameTests {
         s.run();
     }
 
-    @GameTest(template = "empty", batch = "snd_c4_authority", timeoutTicks = 400)
+    @GameTest(template = "empty", batch = "snd_c4_authority", timeoutTicks = 800)
     public static void previewItemsAndCopiedEntitiesNeverGrantBombOwnership(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 30, 1, 1, 3);
         var s = new Script(f);
@@ -641,7 +642,7 @@ public final class SndBombGameTests {
         });
     }
 
-    @GameTest(template = "empty", batch = "snd_bomb_deadlines", timeoutTicks = 600)
+    @GameTest(template = "empty", batch = "snd_bomb_deadlines", timeoutTicks = 1000)
     public static void deadlinesBeatPlantAndDefuseCompletionAndOldInputs(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 2, 1, 1, 2);
         var s = new Script(f);
@@ -730,7 +731,7 @@ public final class SndBombGameTests {
             f.helper.onEachTick(() -> {
                 if (f.closed) return;
                 try {
-                    f.check(f.helper.getTick() < 550, "Bomb test exceeded its tick budget at step " + index);
+                    f.check(f.helper.getTick() < 950, "Bomb test exceeded its tick budget at step " + index);
                     if (f.now() % 4 == 0) List.copyOf(f.holding).forEach(p -> f.send(p, SndBomb.Input.HOLD));
                     while (index < steps.size() && steps.get(index).tick()) index++;
                     if (index == steps.size()) { f.cleanup(); f.helper.succeed(); }
@@ -897,8 +898,8 @@ public final class SndBombGameTests {
             for (var player : players) if (map.checkGameHasPlayer(player))
                 check(map.roomHandle().readyPort().orElseThrow().setPlayerReady(player, true), "Ready failed");
             SndTestRules.withSettings(settings, () -> {
-                map.startGame();
-                check(phase().equals("WARMUP"), "Ready fixture failed to enter preparation");
+                SndTestRules.unanimousStart(map, players);
+                check(phase().equals("COUNTDOWN"), "Unanimous fixture vote failed to start the countdown");
             });
         }
         long next(ServerPlayer player) { return sequences.merge(player.getUUID(), 1L, Long::sum); }
@@ -927,7 +928,7 @@ public final class SndBombGameTests {
         void privateBeforePlant() {
             var hidden = snapshot(blue).playerValues();
             check(!hidden.containsKey("bombX") && !hidden.containsKey("bombY") && !hidden.containsKey("bombZ")
-                            && !hidden.containsKey("bombCarrierName"), "Defender snapshot leaked an unplanted bomb position or identity");
+                            && !hidden.containsKey("bombCarrierName") && !hidden.containsKey("bombCarrierEntityId"), "Defender snapshot leaked an unplanted bomb position or identity");
             assertObjectiveEntity();
         }
         void bombAt(BlockPos expected) {
