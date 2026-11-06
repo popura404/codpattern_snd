@@ -29,9 +29,6 @@ import java.util.Optional;
 public final class SndRoundHud {
     private SndRoundHud() { }
 
-    private static final int RED = 0xFFE35A5A;
-    private static final int BLUE = 0xFF66A6FF;
-
     @SubscribeEvent
     public static void register(RegisterGuiOverlaysEvent event) {
         ModeHudReplacementPolicies.register(new ModeHudReplacementPolicy() {
@@ -85,8 +82,9 @@ public final class SndRoundHud {
         int goal = Math.max(1, SndBombClientInput.number(state, "roundsToWin", 6));
         gui.drawString(font, Component.translatable("hud.codpattern_snd.round_wins"),
                 x, y - font.lineHeight - 3, SndTheme.LIGHT, true);
-        renderScoreRow(gui, font, state, x, y, rowWidth, rowHeight, "red", goal, RED);
-        renderScoreRow(gui, font, state, x, y + rowHeight + 3, rowWidth, rowHeight, "blue", goal, BLUE);
+        String viewerTeam = value(state, "team", "");
+        renderScoreRow(gui, font, state, x, y, rowWidth, rowHeight, "red", goal, SndTheme.teamColor("red", viewerTeam));
+        renderScoreRow(gui, font, state, x, y + rowHeight + 3, rowWidth, rowHeight, "blue", goal, SndTheme.teamColor("blue", viewerTeam));
 
         int infoWidth = Math.max(rowWidth, Math.min(178, width / 2 - 18));
         y += 2 * rowHeight + 7;
@@ -114,7 +112,7 @@ public final class SndRoundHud {
             String winner = value(state, "roundWinner", "");
             if ("red".equals(winner) || "blue".equals(winner)) {
                 y = drawLines(gui, font, Component.translatable("hud.codpattern_snd.winner",
-                        Component.translatable("team.codpattern_snd." + winner)), x, y, infoWidth, SndTheme.LIGHT);
+                        Component.translatable("team.codpattern_snd." + winner)), x, y, infoWidth, SndTheme.teamColor(winner, viewerTeam));
             }
             String reason = value(state, "roundReason", "");
             if (!reason.isEmpty()) y = drawLines(gui, font, Component.translatable("hud.codpattern_snd.reason." + reason),
@@ -152,7 +150,7 @@ public final class SndRoundHud {
                                            ModeRuntimeStateSnapshot state) {
         String team = value(state, "team", "");
         if (!"red".equals(team) && !"blue".equals(team)) return;
-        int accent = "red".equals(team) ? RED : BLUE;
+        int accent = SndTheme.FRIENDLY;
         String label = Component.translatable("hud.codpattern_snd.team_role",
                 Component.translatable("team.codpattern_snd." + team), teamRole(state)).getString();
         if (subject == mc.player) {

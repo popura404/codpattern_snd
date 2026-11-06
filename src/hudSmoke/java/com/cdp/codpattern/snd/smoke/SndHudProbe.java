@@ -852,11 +852,27 @@ public final class SndHudProbe {
         if (animationComplete) evidence.put("animation", Map.of("frames", animationFrames, "elapsedMs", elapsed));
     }
     static void recordSummaryScene(Minecraft mc, String name, boolean visible) throws Exception {
+        recordSummaryScene(mc, name, visible, null);
+    }
+
+    static void recordSummaryScene(Minecraft mc, String name, boolean visible, Integer expectedAccent) throws Exception {
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             Path path = resultPath().getParent().resolve("screenshots/snd-hud-" + name + ".png");
             Files.createDirectories(path.getParent());
             image.writeToFile(path);
             int width = image.getWidth(), height = image.getHeight(), samples = 0, lit = 0;
+            if (expectedAccent != null) {
+                // The captured frame may still be fading when the server snapshot crosses the page midpoint.
+                boolean found = false;
+                for (int y = 0; y < height / 8; y++) {
+                    if (nearAccent(image.getPixelRGBA(width / 6, y), expectedAccent)
+                            && nearAccent(image.getPixelRGBA(width * 5 / 6, y), expectedAccent)) {
+                        found = true;
+                        break;
+                    }
+                }
+                check(found, "Missing viewer-relative winner color on " + name);
+            }
             var colors = new HashSet<Integer>();
             // Sample the world above and below the result card, away from the killer label and the outer trim.
             for (int y = height / 5; y < 9 * height / 10; y += 4) {
@@ -872,6 +888,11 @@ public final class SndHudProbe {
             check(visible ? lit > samples / 3 && colors.size() > 8 : lit == 0,
                     "Unexpected world pixels at " + name + ": " + lit + "/" + samples + ", colors=" + colors.size());
         }
+    }
+    private static boolean nearAccent(int abgr, int argb) {
+        return Math.abs((abgr & 255) - ((argb >>> 16) & 255)) <= 30
+                && Math.abs(((abgr >>> 8) & 255) - ((argb >>> 8) & 255)) <= 30
+                && Math.abs(((abgr >>> 16) & 255) - (argb & 255)) <= 30;
     }
     private static void capture(Minecraft mc, String label) {
         Screenshot.grab(resultPath().getParent().toFile(), "snd-hud-" + label + ".png", mc.getMainRenderTarget(), msg ->

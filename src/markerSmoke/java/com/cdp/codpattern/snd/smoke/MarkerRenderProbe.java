@@ -35,7 +35,9 @@ public final class MarkerRenderProbe {
     private static final String ROOM = SndAddon.GAME_TYPE + "|marker-render";
     private static final String[] SCENES = {"empty", "attack-sites", "defend-sites", "attack-ground",
             "defend-unplanted", "defend-ground-injected", "defend-carried-injected", "attack-far-carrier",
-            "attack-tracked-carrier", "own-empty", "own-carrier", "follow-empty", "follow-carrier"};
+            "attack-tracked-carrier", "own-empty", "own-carrier", "follow-empty", "follow-carrier",
+            "attack-sites-swapped", "defend-sites-swapped", "attack-planted-A", "attack-planted-B",
+            "defend-planted-A", "defend-planted-B"};
     private static boolean loading, done;
     private static int scene = -1, frames, ticks;
     private static CompletableFuture<Void> prepare;
@@ -80,7 +82,7 @@ public final class MarkerRenderProbe {
                     carrier.setNoGravity(true);
                     carrier.noPhysics = true;
                     carrier.setInvisible(true);
-                    carrier.moveTo(8.5, 262, 18.5, 0, -90);
+                    carrier.moveTo(8.5, 264, 18.5, 0, -90);
                     mc.level.addPlayer(carrier.getId(), carrier);
                     ClientMatchState.setRoomContext(ROOM);
                     setScene(mc, 0);
@@ -108,17 +110,23 @@ public final class MarkerRenderProbe {
         var values = new HashMap<String, ModePlayerValue>();
         values.put("mapDimension", ModePlayerValue.ofString(mc.level.dimension().location().toString()));
         values.put("role", ModePlayerValue.ofString(defend ? "defend" : "attack"));
-        values.put("team", ModePlayerValue.ofString(defend ? "blue" : "red"));
-        values.put("round", ModePlayerValue.ofInt(2));
+        boolean swapped = name.endsWith("-swapped");
+        values.put("team", ModePlayerValue.ofString(defend != swapped ? "blue" : "red"));
+        values.put("round", ModePlayerValue.ofInt(swapped ? 4 : 2));
         if (!"empty".equals(name) && !overhead) {
             point(values, "siteA", eye.add(forward.scale(700)).add(right.scale(-360)).add(up.scale(225)));
             point(values, "siteB", eye.add(forward.scale(850)).add(right.scale(410)).add(up.scale(270)));
         }
-        Vec3 bomb = eye.add(forward.scale(660)).add(up.scale(-70));
+        // Keep the square C4 markers clear of the crosshair and the attack-strength indicator.
+        Vec3 bomb = eye.add(forward.scale(660)).add(up.scale(-160));
         String state = "INACTIVE";
         if (name.contains("unplanted")) state = "UNPLANTED";
         if (name.contains("ground")) state = "GROUND";
         if (name.contains("carrier") || name.contains("carried")) state = "CARRIED";
+        if (name.contains("-planted-")) {
+            state = "PLANTED";
+            values.put("bombSite", ModePlayerValue.ofString(name.substring(name.length() - 1)));
+        }
         if ("GROUND".equals(state) || "CARRIED".equals(state)) {
             point(values, "bomb", bomb);
             values.put("bombCarrierEntityId", ModePlayerValue.ofInt(overhead ? camera.getId()

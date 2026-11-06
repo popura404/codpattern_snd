@@ -3,6 +3,7 @@ package com.cdp.codpattern.snd.hud;
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.client.gui.GuiTextHelper;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.SndTheme;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.room.SndMap;
 import net.minecraft.Util;
@@ -21,7 +22,6 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, value = Dist.CLIENT)
 public final class SndSurvivorHud {
     private static final ResourceLocation ICONS = ResourceLocation.fromNamespaceAndPath(SndAddon.MOD_ID, "textures/gui/survivors.png");
-    private static final int RED = 0xFF9B98, BLUE = 0x9CD3FF;
     private static final int STEP = 19, INNER = 25, FLASH_MS = 1000;
     private static final int TILE = 16, ATLAS_WIDTH = 5 * TILE;
     private static final int C4_PULSE_TICKS = 28;
@@ -76,8 +76,8 @@ public final class SndSurvivorHud {
         try {
             gui.pose().translate(width / 2, Math.round(height * .22f), 0);
             gui.pose().scale(scale, scale, 1);
-            drawSide(gui, true, homeRed, homeRed ? redSlots : blueSlots, homeRed ? redAlive : blueAlive);
-            drawSide(gui, false, !homeRed, homeRed ? blueSlots : redSlots, homeRed ? blueAlive : redAlive);
+            drawSide(gui, true, homeRed ? redSlots : blueSlots, homeRed ? redAlive : blueAlive);
+            drawSide(gui, false, homeRed ? blueSlots : redSlots, homeRed ? blueAlive : redAlive);
             boolean planted = "PLANTED".equals(SndBombClientInput.value(state, "bombState", ""));
             if (planted) drawPlantedC4(gui, partialTick);
             else drawIcon(gui, 0, 3);
@@ -91,10 +91,10 @@ public final class SndSurvivorHud {
         }
     }
 
-    private static void drawSide(GuiGraphics gui, boolean left, boolean red, int total, int alive) {
+    private static void drawSide(GuiGraphics gui, boolean friendly, int total, int alive) {
         for (int i = 0; i < total; i++) {
-            int x = (left ? -1 : 1) * (INNER + i * STEP);
-            int sprite = i >= alive ? 2 : red ? 0 : 1;
+            int x = (friendly ? -1 : 1) * (INNER + i * STEP);
+            int sprite = i >= alive ? 2 : friendly ? 1 : 0;
             drawIcon(gui, x, sprite);
         }
     }
@@ -127,8 +127,8 @@ public final class SndSurvivorHud {
         int left = -v / 2 - gap - font.width(home), right = v - v / 2 + gap;
         gui.fill(left - 4, y - 2, right + font.width(away) + 4, y + font.lineHeight + 1,
                 (alpha * 145 / 255 << 24) | 0x101822);
-        gui.drawString(font, home, left, y, opacity | (homeRed ? RED : BLUE), true);
+        gui.drawString(font, home, left, y, opacity | (SndTheme.FRIENDLY & 0xFFFFFF), true);
         gui.drawString(font, "V", -v / 2, y, opacity | 0xF4F4F2, true);
-        gui.drawString(font, away, right, y, opacity | (homeRed ? BLUE : RED), true);
+        gui.drawString(font, away, right, y, opacity | (SndTheme.HOSTILE & 0xFFFFFF), true);
     }
 }

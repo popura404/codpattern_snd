@@ -7,6 +7,8 @@ from PIL import Image
 
 
 ICON = {(235, 105, 107): "red", (102, 169, 239): "blue", (229, 232, 235): "white"}
+FRIENDLY = (114, 190, 255)
+HOSTILE = (255, 121, 117)
 
 
 def visible_slots(image, middle, y):
@@ -34,11 +36,29 @@ def visible_slots(image, middle, y):
 def has_count(image, middle, y):
     # The opaque middle 'V' is unique to the transient label here. Check its two team-colored digits as well.
     crop = image.crop((middle - 36, y + 17, middle + 37, y + 43))
-    colors = crop.getcolors(crop.width * crop.height)
     # Font compositing can shift the nominal text colors by a few RGB levels in the framebuffer.
-    def matches(expected):
+    def matches(region, expected):
+        colors = region.getcolors(region.width * region.height)
         return sum(n for n, rgb in colors if all(abs(a - b) <= 4 for a, b in zip(rgb, expected))) >= 6
-    return all(matches(rgb) for rgb in ((244, 244, 242), (255, 155, 152), (156, 211, 255)))
+    half = crop.width // 2
+    return (matches(crop, (244, 244, 242))
+            and matches(crop.crop((0, 0, half, crop.height)), FRIENDLY)
+            and matches(crop.crop((half, 0, crop.width, crop.height)), HOSTILE))
+
+
+def check_score_and_feed(image, viewer):
+    # This 1280x720 fixture uses GUI scale 2. The score rows are ordered KORTAC, SPECGRU.
+    assert image.size == (1280, 720)
+    for team, y in (("red", 152), ("blue", 194)):
+        r, _, b = image.getpixel((18, y))  # Inside the row's translucent left edge.
+        assert (b - r if team == viewer else r - b) > 40, f"Unexpected {team} score color {(r, b)} for {viewer}"
+
+    # The local player just killed HudEnemyA. Check both names on their own side of the weapon icon.
+    for box, expected in (((16, 280, 110, 324), FRIENDLY), ((127, 280, 300, 324), HOSTILE)):
+        name = image.crop(box)
+        matches = sum(n for n, rgb in name.getcolors(name.width * name.height)
+                      if all(abs(a - b) <= 5 for a, b in zip(rgb, expected)))
+        assert matches >= 24, f"Missing kill-feed name in {expected} at {box}"
 
 
 def bomb_marker(image, middle, y):
@@ -147,8 +167,7 @@ def main():
         assert matched >= len(opaque) * .75, f"M4A1: only {matched}/{len(opaque)} opaque sprite pixels match"
         print(f"640x480 @2: owner TaCZ HUD; FOLLOW M4A1 ({matched}/{len(opaque)} pixels), 11/73 ammo, slots 4/1")
         return
-    own = result["openingIcons"]["viewerFaction"]
-    enemy = {"red": "blue", "blue": "red"}[own]
+    own, enemy = "blue", "red"
     expected = {
         "live-0-0": ([own, own], [enemy, enemy], False),
         "remaining-2v1-pulse": ([own, own], [enemy, "white"], True),
@@ -160,7 +179,7 @@ def main():
         "follow-teammate-equipment": (["white", own], [enemy, enemy], False),
         "after-exit": ([], [], False),
     }
-    if own == "blue":
+    if result["openingIcons"]["viewerFaction"] == "blue":
         expected["planted-2v2"] = ([own, own], [enemy, enemy], False)
         expected["planted-no-attackers"] = (["white", own], ["white", "white"], False)
     for label, goal in expected.items():
@@ -170,6 +189,8 @@ def main():
         middle, y = image.width // 2, round(image.height * 0.22)
         observed = (*visible_slots(image, middle, y), has_count(image, middle, y))
         assert observed == goal, f"{label}: expected {goal}, found {observed}"
+        if label == "remaining-2v1-icons":
+            check_score_and_feed(image, result["openingIcons"]["viewerFaction"])
         marker = bomb_marker(image, middle, y)
         expected_marker = ("armed" if label.startswith("planted-") else "neutral") if goal[0] else None
         assert (marker[0] if marker else None) == expected_marker, f"{label}: expected C4 {expected_marker}, found {marker}"

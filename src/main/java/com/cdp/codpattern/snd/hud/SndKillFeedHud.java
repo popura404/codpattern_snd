@@ -7,6 +7,7 @@ import com.cdp.codpattern.client.state.ClientMatchStateStore;
 import com.cdp.codpattern.client.state.KillFeedEntry;
 import com.cdp.codpattern.compat.tacz.client.TaczClientApi;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.SndTheme;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
@@ -149,6 +150,7 @@ public final class SndKillFeedHud {
         int height = (int) Math.floor((bottom - y) / scale);
         if (width < 40 || height < 16) return;
         var font = Minecraft.getInstance().font;
+        String viewerTeam = SndBombClientInput.value(snapshot, "team", "");
         gui.pose().pushPose();
         try {
             gui.pose().translate(x, y, 0);
@@ -157,7 +159,7 @@ public final class SndKillFeedHud {
             int top = 0;
             for (KillFeedEntry entry : entries) {
                 if (top + rowHeight > height) break;
-                drawRow(gui, font, entry, top, width, rowHeight);
+                drawRow(gui, font, entry, viewerTeam, top, width, rowHeight);
                 top += rowHeight + 1;
             }
         } finally {
@@ -165,7 +167,7 @@ public final class SndKillFeedHud {
         }
     }
 
-    private static void drawRow(GuiGraphics gui, Font font, KillFeedEntry entry, int top, int width, int height) {
+    private static void drawRow(GuiGraphics gui, Font font, KillFeedEntry entry, String viewerTeam, int top, int width, int height) {
         int alpha = Math.round(entry.alpha() * 255);
         ResourceLocation gunTexture = entry.weaponStack().isEmpty() ? null : TaczClientApi.getGunHudTexture(entry.weaponStack());
         String fallback = Component.translatable("hud.codpattern.tdm.kill_feed.fallback").getString();
@@ -186,8 +188,10 @@ public final class SndKillFeedHud {
             gui.fill(end * i / 18, top, end * (i + 1) / 18, top + height, (opacity << 24) | 0x0E131A);
         }
         int textY = top + (height - font.lineHeight) / 2;
-        gui.drawString(font, left, pad, textY, tint(teamColor(entry.killerName()), alpha), true);
-        gui.drawString(font, right, rightX, textY, tint(entry.blunder() ? 0xE39D63 : teamColor(entry.victimName()), alpha), true);
+        int killerColor = SndTheme.teamColor(TEAMS.get(entry.killerName()), viewerTeam);
+        int victimColor = entry.blunder() ? 0xE39D63 : SndTheme.teamColor(TEAMS.get(entry.victimName()), viewerTeam);
+        gui.drawString(font, left, pad, textY, tint(killerColor, alpha), true);
+        gui.drawString(font, right, rightX, textY, tint(victimColor, alpha), true);
         if (!entry.blunder()) drawWeapon(gui, font, entry, gunTexture, fallback, iconX, top, iconWidth, height, alpha);
     }
 
@@ -215,14 +219,6 @@ public final class SndKillFeedHud {
             gui.fill(x, y, x + width, y + 9, tint(0x6A3F38, alpha / 2));
             gui.drawString(font, fallback, x + (width - font.width(fallback)) / 2, y, tint(0xF6EDE6, alpha), false);
         }
-    }
-
-    private static int teamColor(String name) {
-        return switch (TEAMS.getOrDefault(name, "")) {
-            case "red" -> 0xE35A5A;
-            case "blue" -> 0x66A6FF;
-            default -> 0xF3F3F3;
-        };
     }
 
     private static int tint(int rgb, int alpha) { return rgb & 0xFFFFFF | (alpha << 24); }

@@ -78,7 +78,9 @@ public final class SndRoundResultHud {
         int width = mc.getWindow().getGuiScaledWidth(), height = mc.getWindow().getGuiScaledHeight();
         int center = width / 2;
         String winner = SndBombClientInput.value(state, "roundWinner", "");
-        boolean won = winner.equals(SndBombClientInput.value(state, "team", ""));
+        String viewerTeam = SndBombClientInput.value(state, "team", "");
+        boolean won = winner.equals(viewerTeam);
+        int winnerColor = SndTheme.teamColor(winner, viewerTeam);
         boolean switching = Boolean.parseBoolean(SndBombClientInput.value(state, "switchSidesNextRound", "false"));
         int bandHeight = Math.min(36, height / 6);
         int cardWidth = Math.min(500, width - 36);
@@ -92,12 +94,12 @@ public final class SndRoundResultHud {
         gui.fill(0, height - bandHeight, width, height, bandColor);
         gui.fillGradient(left, top, right, top + cardHeight,
                 withAlpha(0x10141C, alpha * 4 / 5), withAlpha(0x1A202A, alpha * 4 / 5));
-        gui.fill(left, top + cardHeight - 3, right, top + cardHeight, withAlpha(SndTheme.ACCENT, alpha));
+        gui.fill(left, top + cardHeight - 3, right, top + cardHeight, withAlpha(winnerColor, alpha));
         gui.pose().pushPose();
         gui.pose().translate(center, height / 2 - (switching ? 21 : 9), 0);
         gui.pose().scale(2.05F, 2.05F, 1F);
         gui.drawCenteredString(mc.font, Component.translatable(won ? "hud.codpattern_snd.round_victory"
-                : "hud.codpattern_snd.round_defeat"), 0, 0, withAlpha(0xFFFFFF, alpha));
+                : "hud.codpattern_snd.round_defeat"), 0, 0, withAlpha(winnerColor, alpha));
         gui.pose().popPose();
         if (switching) gui.drawCenteredString(mc.font, Component.translatable("hud.codpattern_snd.switch_sides"),
                 center, height / 2 + 11, withAlpha(SndTheme.LIGHT, alpha));

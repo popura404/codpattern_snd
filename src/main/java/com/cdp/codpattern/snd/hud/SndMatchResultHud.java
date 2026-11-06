@@ -78,7 +78,8 @@ public final class SndMatchResultHud {
             height = Mth.ceil(height / scale);
             int center = width / 2, band = Math.min(36, height / 10);
             String winner = SndBombClientInput.value(state, "roundWinner", "");
-            int accent = teamColor(winner);
+            String viewerTeam = SndBombClientInput.value(state, "team", "");
+            int accent = SndTheme.teamColor(winner, viewerTeam);
             gui.fill(0, 0, width, height, color(0, alpha * 3 / 7));
             gui.fill(0, 0, width, band, color(0x101722, alpha));
             gui.fill(0, band - 2, width, band, color(accent, alpha));
@@ -87,7 +88,7 @@ public final class SndMatchResultHud {
             centerText(gui, mc.font, Component.translatable("hud.codpattern.tdm.result.page_index", page + 1, PAGES),
                     center, height - (band + 9) / 2, MUTED, alpha);
             if (page == 0) {
-                scorePage(gui, mc.font, state, winner, width, height, alpha);
+                scorePage(gui, mc.font, state, winner, viewerTeam, width, height, alpha);
             } else {
                 var teams = ClientMatchState.teamPlayersSnapshot();
                 var red = teams.getOrDefault("red", List.of()).stream().sorted(RANK).toList();
@@ -102,12 +103,12 @@ public final class SndMatchResultHud {
                 int colW = (panelW - 28) / 2, colH = panelH - 34;
                 if (page == 1) {
                     boolean redWon = "red".equals(winner);
-                    spotlight(gui, mc, x + 10, y + 23, colW, colH, winner, redWon ? red : blue, true, alpha);
-                    spotlight(gui, mc, x + 18 + colW, y + 23, colW, colH, redWon ? "blue" : "red",
+                    spotlight(gui, mc, x + 10, y + 23, colW, colH, winner, viewerTeam, redWon ? red : blue, true, alpha);
+                    spotlight(gui, mc, x + 18 + colW, y + 23, colW, colH, redWon ? "blue" : "red", viewerTeam,
                             redWon ? blue : red, false, alpha);
                 } else {
-                    roster(gui, mc, x + 10, y + 23, colW, colH, "red", red, progress, alpha);
-                    roster(gui, mc, x + 18 + colW, y + 23, colW, colH, "blue", blue, progress, alpha);
+                    roster(gui, mc, x + 10, y + 23, colW, colH, "red", viewerTeam, red, progress, alpha);
+                    roster(gui, mc, x + 18 + colW, y + 23, colW, colH, "blue", viewerTeam, blue, progress, alpha);
                 }
             }
         } finally {
@@ -117,26 +118,27 @@ public final class SndMatchResultHud {
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
     }
 
-    private static void scorePage(GuiGraphics gui, Font font, ModeRuntimeStateSnapshot state, String winner,
+    private static void scorePage(GuiGraphics gui, Font font, ModeRuntimeStateSnapshot state, String winner, String viewerTeam,
                                   int width, int height, int alpha) {
         int w = Math.min(500, width - 36), h = 138;
         int center = width / 2, top = (height - h) / 2;
-        panel(gui, center - w / 2, top, w, h, teamColor(winner), alpha);
-        boolean won = winner.equals(SndBombClientInput.value(state, "team", ""));
+        int winnerColor = SndTheme.teamColor(winner, viewerTeam);
+        panel(gui, center - w / 2, top, w, h, winnerColor, alpha);
+        boolean won = winner.equals(viewerTeam);
         scaled(gui, font, Component.translatable(won ? "hud.codpattern_snd.match_victory" : "hud.codpattern_snd.match_defeat"),
-                center, top + 15, 2.05F, WHITE, alpha);
+                center, top + 15, 2.05F, winnerColor, alpha);
         centerText(gui, font, Component.translatable("hud.codpattern_snd.final_score"), center, top + 49, GOLD, alpha);
         for (String team : List.of("red", "blue")) {
             int column = center + ("red".equals(team) ? -1 : 1) * (w / 4);
-            centerText(gui, font, teamLabel(team), column, top + 75, teamColor(team), alpha);
+            centerText(gui, font, teamLabel(team), column, top + 75, SndTheme.teamColor(team, viewerTeam), alpha);
             scaled(gui, font, Component.literal(SndBombClientInput.value(state, team + "Score", "0")), column,
                     top + 94, 2F, WHITE, alpha);
         }
     }
 
-    private static void spotlight(GuiGraphics gui, Minecraft mc, int x, int y, int w, int h, String team,
+    private static void spotlight(GuiGraphics gui, Minecraft mc, int x, int y, int w, int h, String team, String viewerTeam,
                                   List<PlayerInfo> players, boolean mvp, int alpha) {
-        int mid = x + w / 2, accent = teamColor(team);
+        int mid = x + w / 2, accent = SndTheme.teamColor(team, viewerTeam);
         gui.fillGradient(x, y, x + w, y + h, color(0x202D3D, alpha), color(0x101720, alpha));
         gui.fill(x, y, x + 2, y + h, color(accent, alpha));
         centerText(gui, mc.font, Component.translatable(mvp ? "hud.codpattern.tdm.result.mvp" : "hud.codpattern.tdm.result.svp"),
@@ -173,9 +175,9 @@ public final class SndMatchResultHud {
                 mid, baseline + 40, MUTED, alpha);
     }
 
-    private static void roster(GuiGraphics gui, Minecraft mc, int x, int y, int w, int h, String team,
+    private static void roster(GuiGraphics gui, Minecraft mc, int x, int y, int w, int h, String team, String viewerTeam,
                                List<PlayerInfo> players, float progress, int alpha) {
-        int accent = teamColor(team);
+        int accent = SndTheme.teamColor(team, viewerTeam);
         gui.fill(x, y, x + w, y + h, color(0x101923, alpha));
         gui.fill(x, y, x + 2, y + 15, color(accent, alpha));
         gui.drawString(mc.font, Component.translatable("hud.codpattern.tdm.result.team_roster", teamLabel(team), players.size()),
@@ -232,7 +234,6 @@ public final class SndMatchResultHud {
         return Component.translatable("hud.codpattern.tdm.result.kd_line", String.format(Locale.ROOT, "%.2f", kd(player)),
                 player.kills(), player.deaths());
     }
-    private static int teamColor(String team) { return "red".equals(team) ? 0xF28282 : 0x89C0FA; }
     private static Component teamLabel(String team) { return Component.translatable("team.codpattern_snd." + team); }
     private static int color(int rgb, int alpha) { return (alpha << 24) | (rgb & 0xFFFFFF); }
 

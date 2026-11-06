@@ -4,6 +4,7 @@ import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.client.ClientMatchState;
 import com.cdp.codpattern.fpsmatch.room.PlayerInfo;
+import com.cdp.codpattern.snd.SndTheme;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.hud.SndMatchResultHud;
@@ -117,7 +118,9 @@ final class FinalResultClientProbe {
             }
             if (page == 1) checkStandings(mc, peers, state, evidence);
             evidence.put(PAGES.get(page) + "RemainingTicks", state.remainingTimeTicks());
-            SndHudProbe.recordSummaryScene(mc, "final-" + PAGES.get(page), true);
+            int expectedAccent = "red".equals(SndBombClientInput.value(state, "team", ""))
+                    ? SndTheme.FRIENDLY : SndTheme.HOSTILE;
+            SndHudProbe.recordSummaryScene(mc, "final-" + PAGES.get(page), true, expectedAccent);
             capturedPages++;
         } else if (state.phaseKey().equals("WAITING") && playedRound == 3 && !sawWaitingFrame) {
             require(capturedPages == PAGES.size(), "Missing final result pages: observed " + capturedPages);
