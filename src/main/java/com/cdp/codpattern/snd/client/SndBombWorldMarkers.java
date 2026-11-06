@@ -57,20 +57,20 @@ public final class SndBombWorldMarkers {
             if ("PLANTED".equals(state)) {
                 String site = SndBombClientInput.value(snapshot, "bombSite", "");
                 if ("A".equals(site) || "B".equals(site)) {
-                    marker(event, position(snapshot, "site" + site), 1.6, site, attacking ? Action.DEFEND : Action.DEFUSE);
+                    marker(event, SndBombClientInput.position(snapshot, "site" + site), 1.6, site, attacking ? Action.DEFEND : Action.DEFUSE);
                 }
             } else {
                 Action action = attacking ? Action.ATTACK : Action.DEFEND;
-                marker(event, position(snapshot, "siteA"), 1.6, "A", action);
-                marker(event, position(snapshot, "siteB"), 1.6, "B", action);
+                marker(event, SndBombClientInput.position(snapshot, "siteA"), 1.6, "A", action);
+                marker(event, SndBombClientInput.position(snapshot, "siteB"), 1.6, "B", action);
             }
             if (attacking && "GROUND".equals(state)) {
-                marker(event, position(snapshot, "bomb"), 1, "C4", Action.PICK_UP);
+                marker(event, SndBombClientInput.position(snapshot, "bomb"), 1, "C4", Action.PICK_UP);
             } else if (attacking && "CARRIED".equals(state) && !"true".equals(SndBombClientInput.value(snapshot, "bombCarrying", ""))) {
                 var id = SndBombClientInput.number(snapshot, "bombCarrierEntityId", -1);
                 var carrier = id < 0 ? null : mc.level.getEntity(id);
                 if (carrier == null || carrier != event.getCamera().getEntity()) {
-                    var position = carrier == null ? position(snapshot, "bomb") : carrier.getPosition(event.getPartialTick());
+                    var position = carrier == null ? SndBombClientInput.position(snapshot, "bomb") : carrier.getPosition(event.getPartialTick());
                     marker(event, position, carrier == null ? 2.2 : carrier.getBbHeight() + .4, "C4", Action.PROTECT);
                 }
             }
@@ -134,18 +134,5 @@ public final class SndBombWorldMarkers {
         var transform = new Matrix4f(matrix).translate(0, top, 0).scale(fit);
         mc.font.drawInBatch(text, -width / 2f, 0, color, false, transform, mc.renderBuffers().bufferSource(),
                 Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT);
-    }
-
-    private static Vec3 position(ModeRuntimeStateSnapshot state, String prefix) {
-        // Site coordinates use siteAx/siteAy/siteAz; bomb coordinates use bombX/bombY/bombZ.
-        String x = prefix.equals("bomb") ? "X" : "x";
-        String y = prefix.equals("bomb") ? "Y" : "y";
-        String z = prefix.equals("bomb") ? "Z" : "z";
-        try {
-            double px = Double.parseDouble(SndBombClientInput.value(state, prefix + x, ""));
-            double py = Double.parseDouble(SndBombClientInput.value(state, prefix + y, ""));
-            double pz = Double.parseDouble(SndBombClientInput.value(state, prefix + z, ""));
-            return Double.isFinite(px) && Double.isFinite(py) && Double.isFinite(pz) ? new Vec3(px, py, pz) : null;
-        } catch (NumberFormatException missing) { return null; }
     }
 }

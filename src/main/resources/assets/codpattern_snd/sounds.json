@@ -1,0 +1,10 @@
+{
+  "c4.countdown": {
+    "subtitle": "subtitles.codpattern_snd.c4_countdown",
+    "sounds": [{ "name": "codpattern_snd:c4_countdown", "stream": true, "attenuation_distance": 32 }]
+  },
+  "c4.countdown_lead": {
+    "subtitle": "subtitles.codpattern_snd.c4_countdown",
+    "sounds": [{ "name": "codpattern_snd:c4_countdown_lead", "attenuation_distance": 32 }]
+  }
+}

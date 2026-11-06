@@ -8,6 +8,7 @@ import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.network.SndBombNetwork;
 import com.cdp.codpattern.snd.room.SndBomb;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
@@ -44,6 +45,19 @@ public final class SndBombClientInput {
     public static int number(ModeRuntimeStateSnapshot snapshot, String key, int fallback) {
         try { return Integer.parseInt(value(snapshot, key, Integer.toString(fallback))); }
         catch (NumberFormatException invalid) { return fallback; }
+    }
+
+    public static Vec3 position(ModeRuntimeStateSnapshot state, String prefix) {
+        // Site coordinates use siteAx/siteAy/siteAz; bomb coordinates use bombX/bombY/bombZ.
+        String x = prefix.equals("bomb") ? "X" : "x";
+        String y = prefix.equals("bomb") ? "Y" : "y";
+        String z = prefix.equals("bomb") ? "Z" : "z";
+        try {
+            double px = Double.parseDouble(SndBombClientInput.value(state, prefix + x, ""));
+            double py = Double.parseDouble(SndBombClientInput.value(state, prefix + y, ""));
+            double pz = Double.parseDouble(SndBombClientInput.value(state, prefix + z, ""));
+            return Double.isFinite(px) && Double.isFinite(py) && Double.isFinite(pz) ? new Vec3(px, py, pz) : null;
+        } catch (NumberFormatException missing) { return null; }
     }
 
     /** Freeze only movement prediction while waiting for the server to accept or reject a press. */

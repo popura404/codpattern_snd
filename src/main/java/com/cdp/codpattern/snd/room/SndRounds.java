@@ -353,6 +353,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                     return;
                 }
                 var outcome = bomb.tick();
+                if (outcome == SndBomb.Outcome.PLANTED) members.forEach(map::syncRuntimeState);
                 if (outcome == SndBomb.Outcome.EXPLODED) winRound(attackers(), "exploded");
                 else if (outcome == SndBomb.Outcome.DEFUSED) winRound(defenders(), "defused");
                 else if (bothTeamsParticipating(members)) {

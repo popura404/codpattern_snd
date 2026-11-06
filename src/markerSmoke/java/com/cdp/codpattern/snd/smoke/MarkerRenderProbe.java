@@ -58,6 +58,10 @@ public final class MarkerRenderProbe {
             else if (mc.screen instanceof ConfirmScreen) click(mc, "gui.proceed");
             else if (mc.getSingleplayerServer() != null && mc.player != null && mc.level != null
                     && !(mc.screen instanceof ReceivingLevelScreen)) {
+                if (C4CountdownProbe.ENABLED) {
+                    if (C4CountdownProbe.tick(mc, ROOM)) finish(mc, null);
+                    return;
+                }
                 if (prepare == null) {
                     var server = mc.getSingleplayerServer();
                     var id = mc.player.getUUID();
@@ -170,8 +174,10 @@ public final class MarkerRenderProbe {
     private static void finish(Minecraft mc, Throwable error) {
         done = true;
         if (error != null) error.printStackTrace();
-        try { Files.writeString(Path.of(System.getProperty("snd.marker.dir"), "capture-result.txt"),
-                error == null ? "Captured " + SCENES.length + " real frames with controlled recipient snapshots." : error.toString()); }
+        String file = C4CountdownProbe.ENABLED ? "countdown-result.txt" : "capture-result.txt";
+        String success = C4CountdownProbe.ENABLED ? C4CountdownProbe.summary()
+                : "Captured " + SCENES.length + " real frames with controlled recipient snapshots.";
+        try { Files.writeString(Path.of(System.getProperty("snd.marker.dir"), file), error == null ? success : error.toString()); }
         catch (Exception failure) { failure.printStackTrace(); }
         if (mc.player != null) mc.setCameraEntity(mc.player);
         ClientModeRuntimeState.clear(ROOM);

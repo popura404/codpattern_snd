@@ -26,21 +26,18 @@ public final class SndC4WorldRenderer {
                 || !mc.level.dimension().location().toString().equals(SndBombClientInput.value(snapshot, "mapDimension", ""))) return;
         String state = SndBombClientInput.value(snapshot, "bombState", "INACTIVE");
         if (!state.equals("GROUND") && !state.equals("PLANTED")) return;
+        Vec3 position = SndBombClientInput.position(snapshot, "bomb");
+        if (position == null) return;
+        Vec3 relative = position.subtract(event.getCamera().getPosition());
+        if (relative.lengthSqr() > 128 * 128) return;
+        var pose = event.getPoseStack();
+        pose.pushPose();
         try {
-            Vec3 position = new Vec3(Double.parseDouble(SndBombClientInput.value(snapshot, "bombX", "")),
-                    Double.parseDouble(SndBombClientInput.value(snapshot, "bombY", "")),
-                    Double.parseDouble(SndBombClientInput.value(snapshot, "bombZ", "")));
-            if (!Double.isFinite(position.x) || !Double.isFinite(position.y) || !Double.isFinite(position.z)) return;
-            Vec3 relative = position.subtract(event.getCamera().getPosition());
-            if (relative.lengthSqr() > 128 * 128) return;
-            var pose = event.getPoseStack();
-            pose.pushPose();
             pose.translate(relative.x, relative.y + .015, relative.z);
             pose.scale(.35f, .35f, .35f);
             SndC4Renderer.renderStatic(pose, mc.renderBuffers().bufferSource(),
                     LevelRenderer.getLightColor(mc.level, BlockPos.containing(position)), state.equals("PLANTED"));
-            pose.popPose();
-            mc.renderBuffers().bufferSource().endBatch();
-        } catch (NumberFormatException incompleteSnapshot) { /* Hidden coordinates are intentionally absent. */ }
+        } finally { pose.popPose(); }
+        mc.renderBuffers().bufferSource().endBatch();
     }
 }
