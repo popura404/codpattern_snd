@@ -47,6 +47,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.gui.LoadingErrorScreen;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -74,6 +75,8 @@ public final class SndHudProbe {
     private static final String ROOM = RoomId.of(SndAddon.GAME_TYPE, "snd-ui-smoke").encode();
     private static final String OWN_TEAM = System.getProperty("snd.hud.team", "red");
     private static final String ENEMY_TEAM = OWN_TEAM.equals("red") ? "blue" : "red";
+    private static final boolean SMALL_GUN = Boolean.getBoolean("snd.hud.smallGunCard");
+    private static final boolean STOCK_GUN = Boolean.getBoolean("snd.hud.stockGun");
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
     private static final List<ServerPlayer> peers = new ArrayList<>();
     private enum Phase { TITLE, WORLD, KIT, LIVE, FIRST_KILL, SETTLED, NARROW, SECONDARY, RESULT, SECOND_ROUND,
@@ -85,6 +88,9 @@ public final class SndHudProbe {
     private static int narrowFrames;
     private static Viewport lastNarrow;
     private static int followedFrames;
+    private static int liveStockPosts;
+    private static int followStockPosts;
+    private static int unobscuredGunFrames;
     private static int firstKillFrames;
     private static boolean firstKillTick;
     private static long pulseCapturedAt;
@@ -159,17 +165,50 @@ public final class SndHudProbe {
                         move(peers.get(0), 10.5, 8.5, -45);
                         move(peers.get(1), 7.5, 9.5, 170);
                         move(peers.get(2), 9.5, 10.5, 170);
+                        if (STOCK_GUN) {
+                            // A different magazine and reserve make the observed player's HUD identifiable.
+                            var stack = peers.get(0).getMainHandItem();
+                            IGun.getIGunOrNull(stack).setCurrentAmmoCount(stack, 11);
+                            var gateway = TaczGatewayProvider.gateway();
+                            gateway.setReserveAmmo(stack, 73, gateway.resolveMaxReserveAmmo(stack));
+                        }
                     });
                     next(Phase.LIVE);
                 }
                 case LIVE -> {
                     if (ticks < 12) return;
+                    if ((SMALL_GUN || STOCK_GUN) && unobscuredGunFrames < 3) return;
                     if (!(mc.level.getEntity(peers.get(0).getId()) instanceof Player mate)
                             || !gunId(mate).equals("tacz:m4a1")) return;
                     recordRemaining("openingIcons", 2, 2);
                     evidence.put("trackedTeammateGunBeforeDeath", hand(mate));
                     check(mc.player.getHealth() < mc.player.getMaxHealth(), "Expected a partially filled live health HUD");
                     evidence.put("localKit", Map.of("gun", gunId(mc.player), "health", mc.player.getHealth(), "slotCounts", counts(mc.player)));
+                    if (STOCK_GUN) {
+                        if (liveStockPosts < 3) return;
+                        Viewport viewport = Viewport.read(mc);
+                        check(viewport.framebufferWidth() == 640 && viewport.framebufferHeight() == 480
+                                && viewport.guiWidth() == 320 && viewport.guiHeight() == 240 && viewport.guiScale() == 2,
+                                "Expected a real 640x480 framebuffer at GUI scale 2: " + viewport);
+                        evidence.put("stockOwner", Map.of("viewport", viewport.dimensions(), "hand", hand(mc.player),
+                                "stockOverlayFrames", liveStockPosts, "unobscuredFrames", unobscuredGunFrames,
+                                "slotCounts", counts(mc.player)));
+                        capture(mc, "stock-live");
+                        server(mc, () -> eliminate(real(mc), peers.get(1)));
+                        next(Phase.DEATH);
+                        return;
+                    }
+                    if (SMALL_GUN) {
+                        Viewport viewport = Viewport.read(mc);
+                        check(viewport.framebufferWidth() == 854 && viewport.framebufferHeight() == 480
+                                && viewport.guiWidth() == 427 && viewport.guiHeight() == 240 && viewport.guiScale() == 2,
+                                "Expected a real 854x480 framebuffer at GUI scale 2: " + viewport);
+                        evidence.put("smallGunCard", Map.of("viewport", viewport.dimensions(), "hand", hand(mc.player),
+                                "unobscuredFrames", unobscuredGunFrames));
+                        capture(mc, "small-gun-card");
+                        leave();
+                        return;
+                    }
                     capture(mc, "live-0-0");
                     server(mc, () -> {
                         // Exercise the actual owner inventory sync packet after a slot count changes.
@@ -251,12 +290,13 @@ public final class SndHudProbe {
                     next(Phase.FOLLOW);
                 }
                 case FOLLOW -> {
+                    if (STOCK_GUN && unobscuredGunFrames < 3) return;
                     if (followedFrames < 4 || SndSpectatorClient.hidesHud() || !(mc.getCameraEntity() instanceof Player target)
                             || !target.getUUID().equals(peers.get(0).getUUID()) || !gunId(target).equals("tacz:m4a1")
                             || !value("equipmentTarget").equals(target.getUUID().toString())) return;
                     check(value("throwable0Count").equals("4") && value("throwable1Count").equals("1"),
                             "Expected followed teammate's two dedicated throwable slots");
-                    check(score().equals(ownRoundWin()), "Spectator lost the round wins");
+                    check(score().equals(STOCK_GUN ? "0:0" : ownRoundWin()), "Spectator lost the round wins");
                     recordRemaining("followIcons", 1, 2);
                     check(hand(target).equals(serverView.get("teammateHand")),
                             "Tracked teammate gun ID, magazine, reserve or fire mode differs from the server");
@@ -264,6 +304,18 @@ public final class SndHudProbe {
                     evidence.put("followClientView", clientView(mc));
                     evidence.put("teammateKit", Map.of("target", target.getUUID(), "gun", gunId(target),
                             "slotCounts", List.of(value("throwable0Count"), value("throwable1Count")), "score", score()));
+                    if (STOCK_GUN) {
+                        var weapon = hand(target);
+                        check(weapon.get("magazine").equals(11) && weapon.get("reserve").equals(73),
+                                "Missing tracked teammate's distinct 11/73 ammunition");
+                        check(followStockPosts == 0, "TaCZ painted the local gun over the spectator HUD");
+                        evidence.put("stockFollow", Map.of("hand", weapon, "stockOverlayFrames", followStockPosts,
+                                "firstPersonFrames", followedFrames, "unobscuredFrames", unobscuredGunFrames,
+                                "slotCounts", List.of(value("throwable0Count"), value("throwable1Count"))));
+                        capture(mc, "stock-follow");
+                        leave();
+                        return;
+                    }
                     capture(mc, "follow-teammate-equipment");
                     if (OWN_TEAM.equals("blue")) {
                         server(mc, () -> eliminate(peers.get(0), peers.get(1)));
@@ -318,7 +370,21 @@ public final class SndHudProbe {
     }
 
     @SubscribeEvent
+    public static void stockGunDrawn(RenderGuiOverlayEvent.Post event) {
+        if (!STOCK_GUN || !event.getOverlay().id().toString().equals("tacz:tac_gun_hud_overlay")) return;
+        if (phase == Phase.LIVE) liveStockPosts++;
+        if (phase == Phase.FOLLOW && !SndSpectatorClient.hidesHud()) followStockPosts++;
+    }
+
+    @SubscribeEvent
     public static void rendered(TickEvent.RenderTickEvent event) {
+        // At these window sizes even a short system message paints over the right-hand HUD.
+        if (((SMALL_GUN || STOCK_GUN) && phase == Phase.LIVE) || (STOCK_GUN && phase == Phase.FOLLOW)) {
+            var mc = Minecraft.getInstance();
+            if (mc.screen != null || mc.getOverlay() != null || SndSpectatorClient.hidesHud()) unobscuredGunFrames = 0;
+            else if (event.phase == TickEvent.Phase.START) mc.gui.getChat().clearMessages(false);
+            else unobscuredGunFrames++;
+        }
         if (phase == Phase.FIRST_KILL && firstKillTick && event.phase == TickEvent.Phase.END && pulseCapturedAt == 0) {
             var mc = Minecraft.getInstance();
             if (mc.screen == null && mc.getOverlay() == null && ++firstKillFrames == 2) {
@@ -545,7 +611,7 @@ public final class SndHudProbe {
         Screenshot.grab(resultPath().getParent().toFile(), "snd-hud-" + label + ".png", mc.getMainRenderTarget(), msg ->
                 LogUtils.getLogger().info("SND_HUD_SMOKE {}", msg.getString()));
     }
-    private static void next(Phase next) { phase = next; ticks = 0; entered = System.nanoTime(); LogUtils.getLogger().info("SND_HUD_SMOKE phase={}", next); }
+    private static void next(Phase next) { phase = next; ticks = 0; unobscuredGunFrames = 0; entered = System.nanoTime(); LogUtils.getLogger().info("SND_HUD_SMOKE phase={}", next); }
     private static void check(boolean ok, String message) { if (!ok) throw new IllegalStateException(message); }
     private static void click(Screen s, String key) {
         for (var child : s.children()) if (child instanceof AbstractWidget w && w.active && w.visible

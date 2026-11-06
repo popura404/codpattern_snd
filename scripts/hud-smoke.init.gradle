@@ -12,7 +12,12 @@ gradle.beforeProject { p ->
         run.property 'snd.hud.smoke', 'true'
         run.property 'snd.hud.result', new File(dir, 'result.json').absolutePath
         run.property 'snd.hud.team', p.findProperty('hudSmokeTeam') ?: 'red'
-        run.args '--width', '1280', '--height', '720'
+        def smallGunCard = p.hasProperty('hudSmokeSmallGunCard')
+        def stockGun = p.hasProperty('hudSmokeStockGun')
+        assert !(smallGunCard && stockGun): 'Choose only one gun-card viewport'
+        run.property 'snd.hud.smallGunCard', smallGunCard.toString()
+        run.property 'snd.hud.stockGun', stockGun.toString()
+        run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280', '--height', (smallGunCard || stockGun) ? '480' : '720'
         run.mods.maybeCreate('codpattern_snd').source(smoke)
         def lrJar = p.file(p.findProperty('hudLrJar') ?:
                 '../codPattern/libs-extracted/lr-tactical-0.3.0_mapped_parchment_2023.09.03-1.20.1.jar')
