@@ -28,12 +28,14 @@ import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.projectile.ThrownEgg;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -60,20 +62,10 @@ public final class SndLifecycleGameTests {
         boolean originalPvp = server.isPvpAllowed();
         try {
             server.setPvpAllowed(true); // Vanilla's isolated GameTestServer does not initialize the dedicated PVP option.
-            run.prepareBackpacks();
-            for (int i = 1; i < run.players.size(); i++) {
-                var spot = run.home.offset(0, 0, i);
-                run.players.get(i).moveTo(spot.getX() + .5, spot.getY(), spot.getZ() + .5);
-            }
             run.red.setInvulnerable(true);
             run.late.setGameMode(GameType.ADVENTURE);
             run.late.getAbilities().invulnerable = true;
-            run.join(run.red, "red");
-            run.join(run.blue, "blue");
-            run.join(run.late, "blue");
-            run.players.forEach(p -> run.ready(p, true));
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ROUND_RESULT", 1),
-                    () -> SndTestRules.unanimousStart(run.map, run.players));
+            run.startPvpMatch();
             int[] stage = {0};
             long[] firstHits = {0};
             float[] initialLoss = new float[3];
@@ -125,6 +117,87 @@ public final class SndLifecycleGameTests {
         float before = victim.getHealth();
         victim.hurt(victim.damageSources().playerAttack(attacker), 3.0F);
         return before - victim.getHealth();
+    }
+
+    @GameTest(template = "empty", batch = "snd_combat_regen", timeoutTicks = 750)
+    public static void combatRegenFollowsDamageAndRoundLives(GameTestHelper helper) throws Exception {
+        var run = new Run(helper);
+        var server = helper.getLevel().getServer();
+        boolean originalPvp = server.isPvpAllowed();
+        var check = new CombatRegenCheck(run);
+        try {
+            server.setPvpAllowed(true);
+            run.startPvpMatch();
+            helper.onEachTick(() -> {
+                if (run.closed) return;
+                try {
+                    helper.assertTrue(helper.getTick() < 740, "Combat regeneration test stalled in " + run.phase());
+                    if (check.tick()) {
+                        run.cleanup();
+                        server.setPvpAllowed(originalPvp);
+                        helper.succeed();
+                    }
+                } catch (RuntimeException | Error failure) {
+                    try { run.cleanup(); } finally { server.setPvpAllowed(originalPvp); }
+                    throw failure;
+                }
+            });
+        } catch (RuntimeException | Error failure) {
+            try { run.cleanup(); } finally { server.setPvpAllowed(originalPvp); }
+            throw failure;
+        }
+    }
+
+    private static final class CombatRegenCheck {
+        final Run run;
+        long firstHitTick = -1, lastHitTick, secondRoundStart = -1;
+        float afterHit;
+
+        CombatRegenCheck(Run run) { this.run = run; }
+
+        void woundBlue(long tick) {
+            run.helper.assertTrue(hit(run.red, run.blue) > 0, "Expected an actual enemy hit");
+            afterHit = run.blue.getHealth();
+            lastHitTick = tick;
+        }
+
+        boolean tick() {
+            if (!run.phase().equals("PLAYING")) return false;
+            long tick = run.helper.getTick();
+            if (run.integer("round") == 2) {
+                if (secondRoundStart < 0) {
+                    secondRoundStart = tick;
+                    run.helper.assertTrue(run.red.getHealth() == run.red.getMaxHealth(), "New life must start at full HP");
+                    // Expose a stale timer without posting a fresh hit in this life.
+                    run.red.setHealth(10);
+                }
+                run.helper.assertTrue(run.red.getHealth() == 10, "A previous round's damage triggered healing");
+                return tick - secondRoundStart >= 120;
+            }
+            if (firstHitTick < 0) {
+                firstHitTick = tick;
+                woundBlue(tick);
+            }
+            long elapsed = tick - firstHitTick;
+            long healingTicks = Math.max(0, tick - lastHitTick - 119);
+            float expected = Math.min(run.blue.getMaxHealth(), afterHit + healingTicks * 0.25F);
+            run.helper.assertTrue(run.blue.getHealth() == expected,
+                    "HP at " + (tick - lastHitTick) + " ticks since damage: expected " + expected + ", got " + run.blue.getHealth());
+            if (elapsed == 110) {
+                run.helper.assertTrue(hit(run.late, run.blue) == 0, "A blocked friendly hit must leave HP unchanged");
+                run.helper.assertTrue(hit(run.red, run.late) > 0, "Expected damage before elimination");
+                run.kill(run.late);
+                run.late.setHealth(10);
+            }
+            if (elapsed >= 110) run.helper.assertTrue(run.late.getHealth() == 10, "An eliminated player regenerated HP");
+            if (elapsed == 124) woundBlue(tick); // Interrupt healing after it has already started.
+            if (elapsed == 274) {
+                run.helper.assertTrue(run.blue.getHealth() == run.blue.getMaxHealth(), "Expected full recovery");
+                run.helper.assertTrue(hit(run.blue, run.red) > 0, "Expected a pending timer on the surviving player");
+                run.kill(run.blue);
+            }
+            return false;
+        }
     }
 
     @GameTest(template = "empty", batch = "snd_solo_start_vote", timeoutTicks = 660)
@@ -486,7 +559,8 @@ public final class SndLifecycleGameTests {
         void anchored() {
             helper.assertTrue(run.red.position().distanceToSqr(Vec3.atBottomCenterOf(run.attack)) < 1.0E-8
                             && run.red.getDeltaMovement().lengthSqr() < 1.0E-8 && run.red.fallDistance == 0,
-                    "Preparation must restore its server anchor and clear jumping, movement and falling");
+                    "Preparation must restore its server anchor and clear jumping, movement and falling: pos="
+                            + run.red.position() + ", velocity=" + run.red.getDeltaMovement() + ", fallDistance=" + run.red.fallDistance);
         }
 
         void unanchored(ServerPlayer player) {
@@ -575,7 +649,7 @@ public final class SndLifecycleGameTests {
             // Seal the fixture before clearing its interior so external lava/water cannot
             // reach the recovery point while the match advances through real world ticks.
             for (int x = -3; x <= 10; x++) for (int z = -3; z <= 10; z++) {
-                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.SEA_LANTERN.defaultBlockState());
                 if (x == -3 || x == 10 || z == -3 || z == 10) {
                     for (int y = -1; y <= 4; y++)
                         level.setBlockAndUpdate(home.offset(x, y, z), Blocks.STONE.defaultBlockState());
@@ -586,6 +660,9 @@ public final class SndLifecycleGameTests {
                 level.setBlockAndUpdate(feet.below(), Blocks.STONE.defaultBlockState());
                 for (int y = 0; y <= 3; y++) level.setBlockAndUpdate(feet.above(y), Blocks.AIR.defaultBlockState());
             }
+            // A reused world can already have mobs inside the sealed arena that push or hit the test players.
+            var arena = new AABB(home.offset(-2, 0, -2), home.offset(10, 4, 10));
+            level.getEntitiesOfClass(Mob.class, arena).forEach(Entity::discard);
             map = new SndMap(level, "snd-cycle-" + UUID.randomUUID().toString().substring(0, 8),
                     new AreaData(home.offset(-2, -1, -2), home.offset(9, 3, 9)));
             map.replaceDeployment(new SndDeployment(List.of(point(attack)), List.of(point(defend)),
@@ -621,6 +698,20 @@ public final class SndLifecycleGameTests {
                 data.setSelectedBackpack(1);
             }
             BackpackConfigRepository.save();
+        }
+
+        void startPvpMatch() {
+            prepareBackpacks();
+            for (int i = 1; i < players.size(); i++) {
+                var spot = home.offset(0, 0, i);
+                players.get(i).moveTo(spot.getX() + .5, spot.getY(), spot.getZ() + .5);
+            }
+            join(red, "red");
+            join(blue, "blue");
+            join(late, "blue");
+            players.forEach(p -> ready(p, true));
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ROUND_RESULT", 1),
+                    () -> SndTestRules.unanimousStart(map, players));
         }
 
         void prepare() {

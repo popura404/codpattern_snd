@@ -1,6 +1,6 @@
 # CodPattern 搜索与摧毁附属
 
-当前版本 **0.7.1b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
+当前版本 **0.7.2b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。界面和目标标记统一使用橙色。
 
 ## 试玩
 
@@ -57,9 +57,17 @@ A/B 包区有带距离的半透明世界标记，会随本回合攻守显示「�
 .\gradlew.bat runGameTestServer
 ```
 
-发行文件为 `build/libs/codpattern-snd-0.7.1b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
+发行文件为 `build/libs/codpattern-snd-0.7.2b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
 
 C4 专项 GameTest 可使用 `-I scripts/c4-check.init.gradle`，其测试世界与历史验收隔离。正式包验证脚本为 `scripts/run-production-smoke.py`，会核验版本、SHA256、资源及测试数量。实机探针保存在 `src/clientSmoke`，通过 `scripts/c4-smoke.init.gradle` 单独加载，不会打入发行包；准备脚本只复制已有、已关闭且通过部署仪配置的测试世界，不使用命令行部署地图。
+
+## 0.7.2b 呼吸回血
+
+爆破沿用内置团队竞技和前线的呼吸回血。行动阶段（含炸弹引信倒计时），存活队员受伤后默认等待 **6 秒（120 tick）**，随后以每秒 **2.5 颗心（5 点生命值）** 的速度恢复至满血。再次受到有效伤害会重新计时，队友命中不会打断回血。淘汰、退房或回合结束时清除计时。
+
+服务器沿用本体当前世界 `serverconfig/codpattern/maps/builtin/rules/config.json` 的 `combatRegenDelayTicks`（等待 tick 数）和 `combatRegenHalfHeartsPerSecond`（每秒恢复的半心数）。
+
+同一发行包在新建世界和从 0.7.1b 升级的测试世界中均通过 17 项 Forge 服务端 GameTest。回血用例逐 tick 检查实际血量，覆盖友伤、再次受伤、满血、观战和下一回合。记录位于 `build/production-smoke/run-combat-regen-final-fresh-072b/result.json` 和 `build/production-smoke/run-combat-regen-final-upgrade-072b/result.json`。
 
 ## 0.7.1b 对局伤害与敌方血条
 

@@ -5,10 +5,12 @@ import com.cdp.codpattern.app.match.model.*;
 import com.cdp.codpattern.app.match.port.*;
 import com.cdp.codpattern.app.match.runtime.ready.DefaultReadyStateService;
 import com.cdp.codpattern.app.match.runtime.vote.RoomVoteEngine.FailureReason;
+import com.cdp.codpattern.app.tdm.service.CombatRegenService;
 import com.cdp.codpattern.app.tdm.service.PhaseStateMachine;
 import com.cdp.codpattern.app.tdm.service.WarmupMovementLockService;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.config.path.ConfigPath;
+import com.cdp.codpattern.config.tdm.CodTdmConfig;
 import com.cdp.codpattern.config.weaponfilter.WeaponFilterConfigRepository;
 import com.cdp.codpattern.core.refit.AttachmentEditSessionManager;
 import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
@@ -45,6 +47,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     private final DefaultReadyStateService ready;
     private final Set<UUID> roundPlayers = new LinkedHashSet<>();
     private final Set<UUID> alive = new HashSet<>();
+    private final Map<UUID, Integer> combatRegenCooldowns = new HashMap<>();
     private record Anchor(ServerLevel level, Vec3 position) { }
     private final Map<UUID, Anchor> warmupAnchors = new HashMap<>();
     private Phase phase = Phase.WAITING;
@@ -116,6 +119,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     private void phase(Phase value, int ticks) {
         Phase previous = phase;
+        if (previous == Phase.PLAYING && value != Phase.PLAYING) combatRegenCooldowns.clear();
         phase = value;
         deadline = ticks == 0 ? 0 : now() + ticks;
         refresh();
@@ -151,15 +155,19 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             AttachmentEditSessionManager.abortSession(player, "snd_leave");
         WarmupMovementLockService.unlock(player);
         warmupAnchors.remove(player.getUUID());
-        alive.remove(player.getUUID());
+        removeFromCombat(player.getUUID());
     }
     void removeMember(UUID id) {
         vote.memberLeft(id);
         spectators.remove(id);
         ready.remove(id);
-        alive.remove(id);
+        removeFromCombat(id);
         roundPlayers.remove(id);
         warmupAnchors.remove(id);
+    }
+    private void removeFromCombat(UUID id) {
+        alive.remove(id);
+        CombatRegenService.clearPlayerCooldown(combatRegenCooldowns, id);
     }
 
     FailureReason startProblem(List<ServerPlayer> members) {
@@ -342,6 +350,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                     if (!bomb.planted() && aliveCount(attackers(), members) == 0) winRound(defenders(), "elimination");
                     else if (aliveCount(defenders(), members) == 0) winRound(attackers(), "elimination");
                 }
+                CombatRegenService.tick(combatRegenCooldowns, members, Set.of(), playing(), CodTdmConfig.getConfig());
                 return;
             }
             if (now() < deadline) return;
@@ -400,13 +409,17 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 || (canFight(attacker.getUUID()) && !team(attacker).equals(team(victim)))));
     }
     @Override public DamageDecision onPlayerHurt(ServerPlayer victim, DamageContext ctx) {
-        return canReceiveDamage(victim, ctx.attacker().orElse(null)) ? DamageDecision.passThrough() : DamageDecision.cancel();
+        if (!canReceiveDamage(victim, ctx.attacker().orElse(null))) return DamageDecision.cancel();
+        if (playing() && ctx.amount() > 0) {
+            CombatRegenService.onPlayerDamaged(combatRegenCooldowns, victim, CodTdmConfig.getConfig());
+        }
+        return DamageDecision.passThrough();
     }
     @Override public DeathDecision onPlayerDeath(ServerPlayer victim, DeathContext ctx) {
         if (waiting() || !currentMatch()) return DeathDecision.passThrough();
         if (playing() && alive.contains(victim.getUUID())) {
             bomb.removePlayer(victim);
-            alive.remove(victim.getUUID());
+            removeFromCombat(victim.getUUID());
             closeRefit(victim);
             ServerPlayer feedKiller = ctx.killer().filter(p -> p != victim && map.checkGameHasPlayer(p)).orElse(null);
             var feed = new SndKillFeedNetwork.Header(roomId().encode(), generation, round, victim.getUUID(),
@@ -429,7 +442,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     @Override public void onPlayerRespawn(ServerPlayer p, PlayerRespawnContext ctx) {
         if (!waiting() && currentMatch()) {
             bomb.removePlayer(p);
-            alive.remove(p.getUUID());
+            removeFromCombat(p.getUUID());
             spectators.beginWaiting(p);
         }
     }
