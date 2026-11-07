@@ -1,4 +1,12 @@
 {
+  "c4.plant_alert": {
+    "subtitle": "subtitles.codpattern_snd.c4_plant_alert",
+    "sounds": ["codpattern_snd:c4_plant_alert"]
+  },
+  "c4.defuse_start": {
+    "subtitle": "subtitles.codpattern_snd.c4_defuse_start",
+    "sounds": [{ "name": "codpattern_snd:c4_defuse_start", "attenuation_distance": 25 }]
+  },
   "c4.countdown": {
     "subtitle": "subtitles.codpattern_snd.c4_countdown",
     "sounds": [{ "name": "codpattern_snd:c4_countdown", "stream": true, "attenuation_distance": 32 }]

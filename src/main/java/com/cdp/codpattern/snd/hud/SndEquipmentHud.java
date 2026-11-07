@@ -114,7 +114,7 @@ public final class SndEquipmentHud {
 
     private static boolean matchPhase(String phase) {
         return switch (phase) {
-            case "WARMUP", "PLAYING", "ROUND_END", "ENDED" -> true;
+            case "WARMUP", "PLAYING", "ROUND_RESOLVED", "ROUND_END", "ENDED" -> true;
             default -> false;
         };
     }

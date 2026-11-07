@@ -115,6 +115,7 @@ final class FinalResultClientProbe {
                 evidence.put("matchResultTicks", duration);
                 evidence.put("finalScore", Map.of("red", 2, "blue", 1));
                 evidence.put("viewerResult", won ? "victory" : "defeat");
+                evidence.put("finalRoundReason", SndHudProbe.checkResultReason(state, "defenders_eliminated"));
             }
             if (page == 1) checkStandings(mc, peers, state, evidence);
             evidence.put(PAGES.get(page) + "RemainingTicks", state.remainingTimeTicks());

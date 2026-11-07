@@ -205,16 +205,23 @@ public final class CombatClientProbe {
                     require(Math.abs(fill - hp) < .1, "Rendered health fraction disagrees with the tracked player's HP: "
                             + fill + " vs " + hp);
                     job = CompletableFuture.runAsync(() -> {
-                        for (int x = 8; x <= 9; x++) for (int y = 80; y <= 83; y++)
+                        for (int x = 5; x <= 9; x++) for (int y = 80; y <= 83; y++)
                             red.serverLevel().setBlockAndUpdate(new BlockPos(x, y, 8), Blocks.STONE.defaultBlockState());
                     }, server);
                     next(Step.OCCLUDED);
                 }
                 case OCCLUDED -> {
                     if (ticks < 22) return;
-                    int bars = capture(mc, "occluded-enemy-and-visible-teammate");
+                    require(!mc.player.hasLineOfSight(ally) && !mc.player.hasLineOfSight(enemy),
+                            "The wall did not occlude both players");
+                    require(mc.shouldEntityAppearGlowing(ally) && ally.getTeamColor() == 0xFFFFFF,
+                            "The occluded teammate did not have a white outline");
+                    require(!mc.shouldEntityAppearGlowing(enemy) && !mc.shouldEntityAppearGlowing(mc.player),
+                            "The client enabled an outline for the enemy or the local player");
+                    int bars = capture(mc, "occluded-enemy-and-teammate-outline");
                     require(bars < 8, "Enemy health bar persisted through a wall: " + bars);
                     evidence.put("occludedBarRedPixels", bars);
+                    evidence.put("occludedTeammateColor", ally.getTeamColor());
                     finish(null);
                 }
                 default -> { }

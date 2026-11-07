@@ -17,6 +17,7 @@ import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.hud.SndKillFeedHud;
+import com.cdp.codpattern.snd.hud.SndRoundResultHud;
 import com.cdp.codpattern.snd.room.SndBomb;
 import com.cdp.codpattern.snd.room.SndMap;
 import com.google.gson.GsonBuilder;
@@ -144,6 +145,8 @@ public final class SndHudProbe {
         if (!Boolean.getBoolean("snd.hud.smoke") || event.phase != TickEvent.Phase.END || phase == Phase.DONE) return;
         Minecraft mc = Minecraft.getInstance();
         try {
+            if ((COMBAT || FINAL_RESULT || ROUND_SUMMARY) && mc.player != null && mc.screen instanceof PauseScreen)
+                mc.setScreen(null);
             ticks++;
             int timeout = phase.ordinal() <= Phase.WORLD.ordinal() ? 210 :
                     phase == Phase.OPENING_FLOW || phase == Phase.COMBAT_CHECK || phase == Phase.FINAL_RESULT
@@ -164,6 +167,10 @@ public final class SndHudProbe {
                 case TITLE -> {
                     if (mc.screen instanceof AccessibilityOnboardingScreen onboarding) onboarding.onClose();
                     else if (mc.screen instanceof TitleScreen) {
+                        if (ROUND_SUMMARY) {
+                            mc.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(1D);
+                            mc.options.getSoundSourceOptionInstance(SoundSource.PLAYERS).set(1D);
+                        }
                         initialScale = mc.options.guiScale().get();
                         setScale(mc, 2);
                         next(Phase.WORLD);
@@ -574,6 +581,9 @@ public final class SndHudProbe {
                 check(value("alive").equals(Boolean.toString(won)), "Expected to be eliminated only for the losing result");
                 int seconds = (snapshot().remainingTimeTicks() + 19) / 20;
                 if (!summarySeconds.contains(seconds)) {
+                    String reason = checkResultReason(snapshot(), value("roundWinner").equals("red")
+                            ? "defenders_eliminated" : "attackers_eliminated");
+                    evidence.put("round" + summaryRound + "Reason", reason);
                     String name = "result-r" + summaryRound + (won ? "-won-" : "-lost-dead-") + seconds;
                     if (won) {
                         capture(mc, name);
@@ -828,6 +838,13 @@ public final class SndHudProbe {
     }
     private static void setScale(Minecraft mc, int scale) { mc.options.guiScale().set(scale); mc.resizeDisplay(); }
     private static Path resultPath() { return Path.of(System.getProperty("snd.hud.result")).toAbsolutePath().normalize(); }
+    static String checkResultReason(ModeRuntimeStateSnapshot state, String suffix) {
+        var label = SndRoundResultHud.reasonText(state);
+        String key = "hud.codpattern_snd.reason." + suffix;
+        check(label.getContents() instanceof TranslatableContents text && text.getKey().equals(key)
+                        && !label.getString().equals(key), "Incorrect or untranslated result reason: " + label);
+        return label.getString();
+    }
     private static void captureSummaryAnimation(Minecraft mc) throws Exception {
         long now = System.nanoTime();
         String stage;

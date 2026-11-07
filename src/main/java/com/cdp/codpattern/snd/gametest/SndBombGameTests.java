@@ -29,12 +29,15 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundDisconnectPacket;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -51,6 +54,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import net.minecraftforge.network.NetworkDirection;
@@ -81,15 +85,20 @@ public final class SndBombGameTests {
         s.once(() -> {
             f.kill(f.red2);
             f.kill(f.red3);
-            for (var dead : List.of(f.red2, f.red3)) {
+            f.kill(f.blue2);
+            for (var dead : List.of(f.red2, f.red3, f.blue2)) {
                 var state = f.map.spectatorState(dead).orElseThrow();
                 f.map.spectatorInput(dead, state.generation(), state.round(), state.session(), 1, 0, true);
             }
         });
-        s.await(() -> f.red2.getCamera() == f.red && f.red3.getCamera() == f.red);
-        s.once(() -> { f.move(f.red, f.pickup); f.pickup(f.red); f.move(f.red, f.a); f.begin(f.red); });
+        s.await(() -> f.red2.getCamera() == f.red && f.red3.getCamera() == f.red && f.blue2.getCamera() == f.blue);
+        s.once(() -> {
+            f.move(f.red, f.pickup); f.pickup(f.red); f.move(f.red, f.a); f.begin(f.red);
+            f.checkPlantAlerts(0);
+        });
         s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
         s.once(() -> {
+            f.checkPlantAlerts(1);
             f.release(f.red);
             f.check(f.map.spectatorState(f.red2).orElseThrow().stage() == Stage.FOLLOW, "C4 displaced a living teammate");
             f.kill(f.red);
@@ -151,6 +160,9 @@ public final class SndBombGameTests {
         });
         s.await(f::playing);
         s.once(() -> {
+            // The fixture normally joins only the UUID lookup. Positional sounds use vanilla's broadcast list.
+            f.soundBroadcastPlayers = ObfuscationReflectionHelper.getPrivateValue(PlayerList.class, f.red.server.getPlayerList(), "f_11196_");
+            f.soundBroadcastPlayers.addAll(List.of(f.red2, f.red3));
             f.move(f.red, f.pickup.offset(2, 0, 0));
             f.pickup(f.red);
             f.check(f.flag(f.red, "bombCarrying"), "Pickup incorrectly inherited the smaller defuse radius");
@@ -182,18 +194,48 @@ public final class SndBombGameTests {
                 f.check(f.text(f.red, "bombPrompt").equals("none"), "Unsafe ground still offered planting");
                 f.begin(f.red);
                 f.check(f.text(f.red, "action").equals("NONE"), "Unsafe ground started planting without eligibility");
+                f.checkPlantAlerts(0);
                 f.cancel(f.red);
             } finally { helper.getLevel().setBlockAndUpdate(f.a.below(), floor); }
             f.check(f.text(f.red, "bombPrompt").equals("plant"), "Floor-selected site did not offer planting above its saved Y");
             f.begin(f.red);
             f.check(f.text(f.red, "action").equals("PLANT"), "Floor-selected site did not start planting");
+            f.checkPlantAlerts(0);
+            f.send(f.red, SndBomb.Input.PRESS);
+            f.send(f.red, SndBomb.Input.HOLD);
+            f.release(f.red);
+            f.begin(f.red);
+            f.checkPlantAlerts(0);
             f.check(f.text(f.red, "bombPrompt").equals("none"), "An active plant kept the idle prompt visible");
         });
         movementLockBoundaries(s, f, f.red, "PLANT");
+        s.once(() -> f.checkPlantAlerts(0));
         floatingLockSurvives(s, f, f.red, "PLANT");
+        s.await(() -> f.number(f.red, "actionProgress") == f.number(f.red, "actionTotal") - 1);
+        s.once(() -> f.checkPlantAlerts(0));
         s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
         s.once(() -> {
+            f.checkPlantAlerts(1);
             f.release(f.red);
+            f.checkDefuseSounds(f.red2, 0);
+            Vec3 bomb = Vec3.atBottomCenterOf(f.a);
+            Vec3 red2Position = f.red2.position(), red3Position = f.red3.position();
+            f.move(f.red2, bomb.add(24.99, 0, 0));
+            f.move(f.red3, bomb.add(25.01, 0, 0));
+            f.move(f.blue, bomb.add(.75, 0, 0));
+            f.begin(f.blue);
+            f.checkDefuseSounds(f.red2, 1);
+            f.send(f.blue, SndBomb.Input.HOLD);
+            f.release(f.blue);
+            f.begin(f.blue);
+            f.checkDefuseSounds(f.red2, 1);
+            f.cancel(f.blue);
+            f.begin(f.blue);
+            f.checkDefuseSounds(f.red2, 2);
+            f.checkDefuseSounds(f.red3, 0);
+            f.cancel(f.blue);
+            f.move(f.red2, red2Position);
+            f.move(f.red3, red3Position);
             f.defuseAt(new Vec3(1.5, 0, 0), true, "horizontal boundary");
             f.defuseAt(new Vec3(1.501, 0, 0), false, "outside horizontal boundary");
             f.defuseAt(new Vec3(-1.5, 0, 0), true, "negative horizontal boundary");
@@ -231,12 +273,16 @@ public final class SndBombGameTests {
             f.move(f.blue, f.a);
             f.begin(f.blue);
             f.check(f.text(f.blue, "action").equals("DEFUSE"), "Defuse did not start after boundary checks");
+            f.checkPlantAlerts(1);
         });
         movementLockBoundaries(s, f, f.blue, "DEFUSE");
         floatingLockSurvives(s, f, f.blue, "DEFUSE");
         s.await(() -> f.phase().equals("ROUND_END"));
-        s.once(() -> f.check(f.number("blueScore") == 1 && f.text(f.blue, "roundReason").equals("defused"),
-                "Movement locking prevented a valid defuse from completing"));
+        s.once(() -> {
+            f.check(f.number("blueScore") == 1 && f.text(f.blue, "roundReason").equals("defused"),
+                    "Movement locking prevented a valid defuse from completing");
+            f.checkPlantAlerts(1);
+        });
         s.run();
     }
 
@@ -826,6 +872,7 @@ public final class SndBombGameTests {
         final List<SndC4Entity> seenObjectives = new ArrayList<>();
         final List<Entity> extraEntities = new ArrayList<>();
         final Map<UUID, List<Packet<?>>> sentPackets = new HashMap<>();
+        List<ServerPlayer> soundBroadcastPlayers;
         boolean closed;
 
         Fixture(GameTestHelper helper, int action, int plant, int defuse, int fuse) throws Exception {
@@ -886,6 +933,33 @@ public final class SndBombGameTests {
         }
         long now() { return helper.getLevel().getServer().overworld().getGameTime(); }
         void check(boolean value, String reason) { helper.assertTrue(value, reason); }
+        void checkDefuseSounds(ServerPlayer viewer, int expected) {
+            var sounds = sentPackets.get(viewer.getUUID()).stream()
+                    .filter(ClientboundSoundPacket.class::isInstance).map(ClientboundSoundPacket.class::cast)
+                    .filter(packet -> packet.getSound().value().getLocation().toString().equals("codpattern_snd:c4.defuse_start"))
+                    .toList();
+            check(sounds.size() == expected, "Expected " + expected + " defuse sounds for " + viewer.getScoreboardName()
+                    + ", received " + sounds.size());
+            Vec3 bomb = Vec3.atBottomCenterOf(a);
+            for (var sound : sounds) {
+                check(sound.getX() == bomb.x && sound.getY() == bomb.y && sound.getZ() == bomb.z
+                                && sound.getVolume() == .8F && sound.getSound().value().getRange(sound.getVolume()) == 25F,
+                        "Defuse sound must originate at the planted C4 at 80% volume with a 25-block range");
+            }
+        }
+        void checkPlantAlerts(int expectedPerDefender) {
+            for (var viewer : players) {
+                var alerts = sentPackets.get(viewer.getUUID()).stream()
+                        .filter(ClientboundSoundEntityPacket.class::isInstance).map(ClientboundSoundEntityPacket.class::cast)
+                        .filter(sound -> sound.getSound().value().getLocation().toString().equals("codpattern_snd:c4.plant_alert"))
+                        .toList();
+                int expected = viewer == blue || viewer == blue2 ? expectedPerDefender : 0;
+                check(alerts.size() == expected, "Expected " + expected + " plant alerts for " + viewer.getScoreboardName()
+                        + ", received " + alerts.size());
+                check(alerts.stream().allMatch(sound -> sound.getId() == viewer.getCamera().getId()),
+                        "Plant alert did not play at the recipient's camera");
+            }
+        }
         ModeRuntimeStateSnapshot snapshot(ServerPlayer viewer) { return map.roomHandle().runtimeStatePort().orElseThrow().runtimeStateSnapshot(viewer); }
         String text(ServerPlayer viewer, String key) { var value = snapshot(viewer).playerValues().get(key); return value == null ? "" : value.value(); }
         String lastRuntimePrompt(ServerPlayer viewer) {
@@ -1090,6 +1164,7 @@ public final class SndBombGameTests {
         void cleanup() {
             if (closed) return;
             closed = true;
+            if (soundBroadcastPlayers != null) soundBroadcastPlayers.removeAll(List.of(red2, red3));
             try { forceEnd(); } catch (RuntimeException error) { LogUtils.getLogger().warn("Bomb test cleanup termination failed", error); }
             extraEntities.forEach(Entity::discard);
             for (var player : players) {

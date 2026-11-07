@@ -8,6 +8,7 @@ import com.cdp.codpattern.snd.SndAddon;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.EntityHitResult;
@@ -73,6 +74,16 @@ public final class SndPlayerMarkers {
     private static boolean target(Player player, Player subject) {
         return player != null && player != subject && player != Minecraft.getInstance().player
                 && player.isAlive() && !player.isRemoved() && !player.isSpectator() && !player.isInvisibleTo(Minecraft.getInstance().player);
+    }
+
+    public static boolean hasTeammateOutline(Entity entity) {
+        if (!(entity instanceof Player player) || player.level() != Minecraft.getInstance().level) return false;
+        var state = SndBombClientInput.snapshot().orElse(null);
+        if (state == null || !("WARMUP".equals(state.phaseKey()) || "PLAYING".equals(state.phaseKey()))) return false;
+        var roster = TdmCombatMarkerTracker.INSTANCE.snapshot();
+        if (!roster.isTeammate(player.getUUID())) return false;
+        Player subject = viewer(state, roster);
+        return subject != null && target(player, subject) && ("WARMUP".equals(state.phaseKey()) || roster.isLiving(player.getUUID()));
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)

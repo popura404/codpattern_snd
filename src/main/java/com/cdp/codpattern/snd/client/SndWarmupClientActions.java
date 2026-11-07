@@ -1,7 +1,6 @@
 package com.cdp.codpattern.snd.client;
 
-import com.cdp.codpattern.client.ClientMatchState;
-import com.cdp.codpattern.client.ClientModeRuntimeState;
+import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.snd.SndAddon;
 import com.tacz.guns.api.event.common.GunFireEvent;
 import com.tacz.guns.api.event.common.GunShootEvent;
@@ -25,28 +24,27 @@ public final class SndWarmupClientActions {
 
     public static boolean blocked(Entity player) {
         if (player == null || player != Minecraft.getInstance().player) return false;
-        String room = ClientMatchState.roomContextName();
-        return room != null && room.startsWith(SndAddon.GAME_TYPE + "|")
-                && ClientModeRuntimeState.snapshot(room).filter(state -> preparing(state.phaseKey())).isPresent();
+        return SndBombClientInput.snapshot().filter(state -> preparing(state.phaseKey())).isPresent();
     }
 
     private static boolean preparing(String phase) {
         return "COUNTDOWN".equals(phase) || "WARMUP".equals(phase);
     }
 
+    private static boolean bombInteracting(ModeRuntimeStateSnapshot state) {
+        return "true".equals(SndBombClientInput.value(state, "interacting", "false"));
+    }
+
     public static boolean combatBlocked(Entity player) {
         if (player == null || player != Minecraft.getInstance().player) return false;
-        if (SndSpectatorClient.controlled()) return true;
-        String room = ClientMatchState.roomContextName();
-        return room != null && room.startsWith(SndAddon.GAME_TYPE + "|")
-                && ClientModeRuntimeState.snapshot(room).filter(state -> preparing(state.phaseKey())
-                || "true".equals(state.playerValues().getOrDefault("interacting",
-                    com.cdp.codpattern.app.match.model.ModePlayerValue.ofBoolean(false)).value())).isPresent();
+        return SndSpectatorClient.controlled() || SndBombClientInput.snapshot()
+                .filter(state -> preparing(state.phaseKey()) || "ROUND_RESOLVED".equals(state.phaseKey()) || bombInteracting(state)).isPresent();
     }
 
     public static boolean movementBlocked(Entity player) {
         if (player == null || player != Minecraft.getInstance().player) return false;
-        return SndBombClientInput.movementPending() || combatBlocked(player);
+        return SndBombClientInput.movementPending() || SndSpectatorClient.controlled() || SndBombClientInput.snapshot()
+                .filter(state -> "WARMUP".equals(state.phaseKey()) || bombInteracting(state)).isPresent();
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)

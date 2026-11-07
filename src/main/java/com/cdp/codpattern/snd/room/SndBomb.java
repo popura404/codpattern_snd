@@ -209,6 +209,8 @@ public final class SndBomb {
                 if (!selected.isEmpty()) begin(player, Action.PLANT, selected, grounded(player.blockPosition()));
             } else if (state == State.PLANTED && !map.isAttacker(player) && defuseReachable(player, position)) {
                 begin(player, Action.DEFUSE, site, position);
+                map.getServerLevel().playSound(null, position.x, position.y, position.z,
+                        SndC4Content.DEFUSE_START.get(), SoundSource.BLOCKS, 0.8F, 1F);
             }
         } finally {
             // A rejected press must also acknowledge and release the client's provisional movement lock.

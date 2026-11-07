@@ -31,13 +31,13 @@ public final class SndWarmupActions {
     public static boolean blocked(Entity entity) {
         return entity instanceof ServerPlayer player && FPSMCore.initialized()
                 && FPSMCore.getInstance().getMapByPlayerWithSpec(player).orElse(null) instanceof SndMap room
-                && room.isPreparing();
+                && (room.isPreparing() || room.isRoundResolved());
     }
 
     public static boolean combatBlocked(Entity entity) {
         return entity instanceof ServerPlayer player && FPSMCore.initialized()
                 && FPSMCore.getInstance().getMapByPlayerWithSpec(player).orElse(null) instanceof SndMap room
-                && (room.isPreparing() || room.isBombInteracting(player.getUUID()) || room.isSpectatorControlled(player));
+                && (room.isPreparing() || room.isRoundResolved() || room.isBombInteracting(player.getUUID()) || room.isSpectatorControlled(player));
     }
 
     public static boolean bombMovementBlocked(Entity entity) {

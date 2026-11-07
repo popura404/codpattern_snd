@@ -9,10 +9,12 @@ import com.cdp.codpattern.client.ClientMatchState;
 import com.cdp.codpattern.client.ClientModeRuntimeState;
 import com.cdp.codpattern.client.gui.screen.ModeRoomScreen;
 import com.cdp.codpattern.client.gui.screen.match.ModeRoomListRenderer;
+import com.cdp.codpattern.client.network.ModeRoomClientPackets;
 import com.cdp.codpattern.config.backpack.BackpackConfig;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.config.path.ConfigPath;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.hud.SndRoundResultHud;
 import com.cdp.codpattern.snd.SndMatchRules;
 import com.cdp.codpattern.snd.c4.SndC4Content;
 import com.cdp.codpattern.snd.c4.SndC4Entity;
@@ -31,6 +33,7 @@ import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.*;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -48,6 +51,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.RelativeMovement;
@@ -57,6 +61,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.sound.PlaySoundSourceEvent;
 import net.minecraftforge.client.gui.LoadingErrorScreen;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -75,6 +80,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Isolated real-client integration probe; the second player is explicitly synthetic. */
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
@@ -88,6 +94,7 @@ public final class C4ClientProbe {
     private static Phase phase = Phase.TITLE;
     private static long entered = System.nanoTime();
     private static int phaseTicks;
+    private static boolean interactHeld;
     private static String screenName = "";
     private static CompletableFuture<Void> work;
     private static CompletableFuture<String> teamWork;
@@ -99,6 +106,7 @@ public final class C4ClientProbe {
     private static int peerHeartbeat;
     private static String firstGeneration;
     private static SmokeStartVote vote;
+    private static int missingVoteDialogTicks;
     private static ItemStack previewOriginal;
     private static int previewSelected;
     private static boolean plantMiddleCaptured, plantLateCaptured, cancelExitCaptured, defuseMiddleCaptured;
@@ -106,6 +114,20 @@ public final class C4ClientProbe {
     private static View beforePlantCompletion, beforeDefuseCompletion;
     private static int plantViewChecks, defuseViewChecks, defusePresentationChecks;
     private static final List<String> peerDiagnostics = new CopyOnWriteArrayList<>();
+    private static final AtomicInteger plantAlerts = new AtomicInteger();
+    private static final List<SoundInstance> defuseStarts = new CopyOnWriteArrayList<>();
+    private static volatile int alertsWhilePeerPlanting = -1;
+
+    @SubscribeEvent
+    public static void soundStarted(PlaySoundSourceEvent event) {
+        if (!event.getChannel().playing()) return;
+        var sound = event.getSound();
+        switch (sound.getLocation().toString()) {
+            case "codpattern_snd:c4.plant_alert" -> plantAlerts.incrementAndGet();
+            case "codpattern_snd:c4.defuse_start" -> defuseStarts.add(sound);
+        }
+    }
+
     private enum Phase {
         TITLE, WORLD, FIXTURE, PREVIEW_HELD, PREVIEW_GUI, PREVIEW_RESTORE, GROUND_LOOK, SELECT, JOIN, CHECK_JOIN, TEAM, CHECK_TEAM, OPPONENT, READY, VOTE,
         PLAYING, PICKUP_POSITION, PICKUP, PICKUP_RELEASE, PLANT_POSITION, PLANT_PARTIAL,
@@ -117,6 +139,10 @@ public final class C4ClientProbe {
     public static void onTick(TickEvent.ClientTickEvent event) {
         if (!Boolean.getBoolean("snd.c4.smoke") || phase == Phase.DONE) return;
         Minecraft mc = Minecraft.getInstance();
+        // The fixture supplies the keyboard input even when the desktop is focused on another window.
+        mc.setWindowActive(true);
+        if (mc.screen instanceof PauseScreen) mc.setScreen(null);
+        SndBombKeys.INTERACT.setDown(interactHeld);
         // Only the probe's F intents drive this fixture; the visible client must not accept stray combat/movement input.
         for (var key : List.of(mc.options.keyAttack, mc.options.keyUse, mc.options.keyUp, mc.options.keyDown,
                 mc.options.keyLeft, mc.options.keyRight, mc.options.keyJump, mc.options.keyShift, mc.options.keySprint)) {
@@ -144,6 +170,9 @@ public final class C4ClientProbe {
                     if (mc.screen instanceof AccessibilityOnboardingScreen onboarding) onboarding.onClose();
                     else if (mc.screen instanceof TitleScreen) {
                         require(WORLD.equals(System.getProperty("snd.smoke.world", WORLD)), "Unexpected smoke world");
+                        mc.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(1D);
+                        mc.options.getSoundSourceOptionInstance(SoundSource.PLAYERS).set(1D);
+                        mc.options.getSoundSourceOptionInstance(SoundSource.BLOCKS).set(1D);
                         advance(Phase.WORLD);
                         mc.createWorldOpenFlows().loadLevel(mc.screen, WORLD);
                     }
@@ -217,14 +246,32 @@ public final class C4ClientProbe {
                     if (!clickTranslation(mc.screen, "screen.codpattern.room.ready")) return;
                     evidence.put("match" + match + "Ready", "Real room Ready button; opposing player is a synthetic ServerPlayer");
                     vote = new SmokeStartVote();
+                    missingVoteDialogTicks = 0;
                     advance(Phase.VOTE);
                 }
                 case VOTE -> {
+                    if (match == 2 && snapshot() != null && "START_VOTE".equals(snapshot().phaseKey())
+                            && !(mc.screen instanceof ConfirmScreen)) {
+                        // The first match exercises the consent dialog. After recycling the room,
+                        // consent to the live vote even if the lobby has already dismissed its modal.
+                        if (++missingVoteDialogTicks == 20) {
+                            long id = Long.parseLong(value("startVoteId"));
+                            require(id != 0, "Missing active vote ID");
+                            ModeRoomClientPackets.respondToVote(id, true);
+                            if (mc.screen instanceof ModeRoomScreen lobby) lobby.onClose();
+                            serverWork(mc, () -> ModeRoomInteractionService.submitVoteResponse(opponent, id, true));
+                            evidence.put("match2VoteConsent", "Client vote-response packet for active vote " + id);
+                            advance(Phase.PLAYING);
+                            return;
+                        }
+                    } else {
+                        missingVoteDialogTicks = 0;
+                    }
                     if (vote.poll(mc, room(), List.of(opponent), false, name -> screenshot(mc, "match" + match + "-" + name)))
                         advance(Phase.PLAYING);
                 }
                 case PLAYING -> {
-                    if (!playing() || !value("alive").equals("true")) return;
+                    if (!worked() || !playing() || !value("alive").equals("true")) return;
                     require(value("round").equals("1") && number("redAlive") == 1 && number("blueAlive") == 1,
                             "Invalid first round: " + snapshot());
                     save("match" + match + "Playing");
@@ -238,6 +285,8 @@ public final class C4ClientProbe {
                                 && !snapshot().playerValues().containsKey("bombCarrierName"), "Defender received private unplanted target");
                         requireNoNativeC4(mc);
                         screenshot(mc, "defender-unplanted-private");
+                        require(plantAlerts.get() == 0, "The attacking client heard its own plant alert");
+                        evidence.put("attackerPlantAlerts", plantAlerts.get());
                         serverWork(mc, C4ClientProbe::beginPeerPlant);
                         advance(Phase.PEER_PLANT);
                     }
@@ -357,8 +406,9 @@ public final class C4ClientProbe {
                     advance(Phase.EXPLODED);
                 }
                 case EXPLODED -> {
-                    if (!value("roundReason").equals("exploded")) return;
-                    require(snapshot().phaseKey().equals("ROUND_END") && number("redScore") == 1 && number("blueScore") == 0,
+                    if (!snapshot().phaseKey().equals("ROUND_END")) return;
+                    require(key(SndRoundResultHud.reasonText(snapshot())).equals("hud.codpattern_snd.reason.exploded")
+                                    && number("redScore") == 1 && number("blueScore") == 0,
                             "Explosion did not award red exactly one round: " + snapshot());
                     save("explosionRedWin");
                     advance(Phase.EXPLOSION_RESULT);
@@ -382,6 +432,11 @@ public final class C4ClientProbe {
                 }
                 case PEER_PLANT -> {
                     if (!worked() || !value("bombState").equals("PLANTED")) return;
+                    require(alertsWhilePeerPlanting == 0, "Expected silence during the server's plant operation");
+                    if (plantAlerts.get() == 0) return; // The audio thread starts the decoded sound asynchronously.
+                    require(plantAlerts.get() == 1, "Expected exactly one defender alert after the plant completed");
+                    evidence.put("defenderAlertsWhilePlanting", alertsWhilePeerPlanting);
+                    evidence.put("defenderAlertsAfterPlant", plantAlerts.get());
                     require(value("bombSite").equals("B"), "Synthetic fixture did not plant B");
                     save("defenderReceivesPlantedB");
                     var server = mc.getSingleplayerServer();
@@ -395,6 +450,7 @@ public final class C4ClientProbe {
                 case DEFUSE_POSITION -> {
                     if (!worked() || phaseTicks < 6 || !value("bombPrompt").equals("defuse")) return;
                     screenshot(mc, "planted-b-defender");
+                    require(defuseStarts.isEmpty(), "C4 played its defuse sound before defusal began");
                     hold(true);
                     advance(Phase.DEFUSE);
                 }
@@ -402,6 +458,17 @@ public final class C4ClientProbe {
                     requireNoDefuseAnimation(mc);
                     if (!value("action").equals("DEFUSE") || number("actionProgress") < 20) return;
                     require(value("interacting").equals("true") && number("actionProgress") < number("actionTotal"), "Missing defuse progress");
+                    if (defuseStarts.isEmpty()) return;
+                    require(defuseStarts.size() == 1, "Expected a single defuse start sound");
+                    var sound = defuseStarts.get(0);
+                    var bomb = SndBombClientInput.position(snapshot(), "bomb");
+                    require(bomb != null && bomb.distanceToSqr(sound.getX(), sound.getY(), sound.getZ()) < .000001
+                                    && !sound.isRelative() && sound.getAttenuation() == SoundInstance.Attenuation.LINEAR
+                                    && sound.getSound().getAttenuationDistance() == 25 && Math.abs(sound.getVolume() - .8F) < .001F,
+                            "Expected the defuse sound at the planted C4 with volume 0.8 and range 25");
+                    evidence.put("defuseStartAudio", Map.of("position", List.of(sound.getX(), sound.getY(), sound.getZ()),
+                            "volume", sound.getVolume(), "range", sound.getSound().getAttenuationDistance(),
+                            "actionProgress", number("actionProgress")));
                     requireMovementLocked(mc, "defuseActive");
                     save("clientNetworkDefuseProgress");
                     screenshot(mc, "defuse-progress");
@@ -417,11 +484,12 @@ public final class C4ClientProbe {
                         beforeDefuseCompletion = captureView(mc);
                         evidence.put("defuseViewBeforeCompletion", beforeDefuseCompletion);
                     }
-                    if (!value("roundReason").equals("defused")) return;
+                    if (!snapshot().phaseKey().equals("ROUND_END")) return;
                     require(defuseMiddleCaptured, "Defuse finished without a middle HUD sample");
                     requireViewUnchanged(mc, beforeDefuseCompletion, "defuse completion");
                     hold(false);
-                    require(snapshot().phaseKey().equals("ROUND_END") && number("redScore") == 0 && number("blueScore") == 1,
+                    require(key(SndRoundResultHud.reasonText(snapshot())).equals("hud.codpattern_snd.reason.defused")
+                                    && number("redScore") == 0 && number("blueScore") == 1,
                             "Defuse did not award blue exactly one round: " + snapshot());
                     save("clientNetworkDefuseBlueWin");
                     advance(Phase.DEFUSE_RESULT);
@@ -434,6 +502,9 @@ public final class C4ClientProbe {
                     evidence.put("defuseViewAfterCompletion", Map.of("before", beforeDefuseCompletion,
                             "after", captureView(mc), "checkedClientTicks", defuseViewChecks, "testTeleportAfterCompletion", false));
                     evidence.put("defusePresentationChecks", defusePresentationChecks);
+                    require(plantAlerts.get() == 1, "Unexpected extra plant alert during defusal");
+                    require(defuseStarts.size() == 1, "Defuse sound repeated before or at completion");
+                    evidence.put("defenderPlantAlerts", plantAlerts.get());
                     requireMovementUnlocked(mc, "defuseCompleted");
                     require(SndBombFirstPerson.currentPose(0).visibility() == 0, "Successful defuse left the C4 hands visible");
                     screenshot(mc, "defuse-result");
@@ -489,9 +560,13 @@ public final class C4ClientProbe {
         if (!SndBombClientInput.value(state, "action", "NONE").equals("PLANT")) {
             peerInput(SndBomb.Input.RELEASE);
             peerHolding = false;
-        } else if (++peerHeartbeat >= 4) {
-            peerHeartbeat = 0;
-            peerInput(SndBomb.Input.HOLD);
+        } else {
+            // Sample while the authoritative operation is in progress, independently of client snapshot delivery.
+            alertsWhilePeerPlanting = plantAlerts.get();
+            if (++peerHeartbeat >= 4) {
+                peerHeartbeat = 0;
+                peerInput(SndBomb.Input.HOLD);
+            }
         }
     }
 
@@ -750,6 +825,7 @@ public final class C4ClientProbe {
     private static boolean playing() { return snapshot() != null && snapshot().phaseKey().equals("PLAYING"); }
     private static void save(String name) { evidence.put(name, snapshot().toString()); }
     private static void hold(boolean down) {
+        interactHeld = down;
         SndBombKeys.INTERACT.setDown(down);
         events.add("client F=" + down + " at " + phase);
     }

@@ -126,8 +126,13 @@ public final class SndMatchResultHud {
         panel(gui, center - w / 2, top, w, h, winnerColor, alpha);
         boolean won = winner.equals(viewerTeam);
         scaled(gui, font, Component.translatable(won ? "hud.codpattern_snd.match_victory" : "hud.codpattern_snd.match_defeat"),
-                center, top + 15, 2.05F, winnerColor, alpha);
-        centerText(gui, font, Component.translatable("hud.codpattern_snd.final_score"), center, top + 49, GOLD, alpha);
+                center, top + 12, 2.05F, winnerColor, alpha);
+        Component reason = SndRoundResultHud.reasonText(state);
+        if (!reason.getString().isEmpty()) {
+            centerText(gui, font, Component.translatable("hud.codpattern_snd.final_round_reason", reason),
+                    center, top + 38, WHITE, alpha);
+        }
+        centerText(gui, font, Component.translatable("hud.codpattern_snd.final_score"), center, top + 59, GOLD, alpha);
         for (String team : List.of("red", "blue")) {
             int column = center + ("red".equals(team) ? -1 : 1) * (w / 4);
             centerText(gui, font, teamLabel(team), column, top + 75, SndTheme.teamColor(team, viewerTeam), alpha);

@@ -135,7 +135,7 @@ public final class SndKillFeedHud {
         if (current == null || !current.matches(snapshot) || !current.room.equals(ClientMatchState.roomContextName())
                 || connection != Minecraft.getInstance().getConnection()) return List.of();
         return switch (snapshot.phaseKey()) {
-            case "PLAYING", "ROUND_END", "ENDED" -> FEED.killFeedSnapshot();
+            case "PLAYING", "ROUND_RESOLVED", "ROUND_END", "ENDED" -> FEED.killFeedSnapshot();
             default -> List.of();
         };
     }

@@ -66,6 +66,7 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     public SndDeployment deployment() { return deployment; }
     public UUID deploymentVersion() { return deploymentVersion; }
     public boolean isPreparing() { return rounds.preparing(); }
+    public boolean isRoundResolved() { return rounds.roundResolved(); }
     public boolean isActiveCombat() { return rounds.activeCombat(); }
     public boolean isAliveParticipant(UUID id) { return rounds.canFight(id); }
     public boolean canReceiveDamage(ServerPlayer victim, ServerPlayer attacker) { return rounds.canReceiveDamage(victim, attacker); }

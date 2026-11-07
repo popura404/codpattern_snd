@@ -32,6 +32,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.projectile.ThrownEgg;
 import net.minecraft.world.item.ItemStack;
@@ -230,7 +231,7 @@ public final class SndLifecycleGameTests {
         final Run run;
         int stage;
         long timeoutVote, deadline;
-        Vec3 origin;
+        Vec3 countdownPosition;
         StartVoteCheck(Run run) { this.run = run; }
         void require(boolean condition, String message) { run.helper.assertTrue(condition, message); }
         long now() { return run.helper.getLevel().getServer().overworld().getGameTime(); }
@@ -279,19 +280,23 @@ public final class SndLifecycleGameTests {
                         long solo = openVote();
                         ModeRoomInteractionService.submitVoteResponse(run.red, timeoutVote, true);
                         require(run.map.activeStartVoteId().orElseThrow() == solo, "An expired answer affected the new solo vote");
-                        origin = run.red.position();
+                        Vec3 origin = run.red.position();
                         SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "ACTION", 2),
                                 () -> ModeRoomInteractionService.submitVoteResponse(run.red, solo, true));
                         require(run.phase().equals("COUNTDOWN") && run.integer("round") == 0
                                 && run.snapshot(run.red).remainingTimeTicks() == 200, "The accepted solo vote skipped the ten-second countdown");
                         require(run.map.activeStartVoteId().isEmpty(), "A passed vote must close");
+                        require(run.red.position().equals(origin), "Passing the vote moved the player before deployment");
+                        Vec3 step = new Vec3(.5, 0, 0);
+                        countdownPosition = origin.add(step);
+                        run.red.move(MoverType.SELF, step);
                         deadline = now() + 200;
                         stage++;
                     }
                     case 2 -> {
                         if (run.phase().equals("COUNTDOWN")) {
-                            require(now() <= deadline && run.red.position().equals(origin)
-                                    && run.red.getInventory().getItem(0).isEmpty(), "Countdown moved or equipped its solo voter");
+                            require(now() <= deadline && run.red.position().distanceToSqr(countdownPosition) < 1.0E-8
+                                    && run.red.getInventory().getItem(0).isEmpty(), "Countdown blocked movement, pulled the voter back or issued a kit early");
                             return;
                         }
                         require(run.phase().equals("WARMUP") && now() >= deadline && run.red.blockPosition().equals(run.attack),
@@ -312,7 +317,13 @@ public final class SndLifecycleGameTests {
                             require(now() <= deadline, "The solo action timer did not expire");
                             return;
                         }
-                        require(now() >= deadline && run.phase().equals("ROUND_END") && run.text("roundReason").equals("timeout"),
+                        if (run.phase().equals("ROUND_RESOLVED")) {
+                            require(now() >= deadline && now() + run.snapshot(run.red).remainingTimeTicks() == deadline + 40
+                                            && run.text("roundWinner").isEmpty() && run.text("roundReason").isEmpty(),
+                                    "The timeout result must stay hidden for forty ticks");
+                            return;
+                        }
+                        require(now() >= deadline + 40 && run.phase().equals("ROUND_END") && run.text("roundReason").equals("timeout"),
                                 "An empty defender team must not end the round before the action timer");
                         run.cleanup();
                         run.helper.succeed();
@@ -327,7 +338,7 @@ public final class SndLifecycleGameTests {
     }
 
     // The separate batch avoids another test's deliberate global map-data reload.
-    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1500)
+    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1820)
     public static void sixWinsSwapSidesAndRestoreBeforeReopening(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         try {
@@ -376,6 +387,7 @@ public final class SndLifecycleGameTests {
             SndTestRules.unanimousStart(run.map, run.players);
             helper.assertTrue(run.phase().equals("COUNTDOWN") && run.snapshot(run.red).remainingTimeTicks() == 200,
                     "The vote must open a ten-second deployment countdown before teleport");
+            combatActions(true);
         }
 
         long now() { return helper.getLevel().getServer().overworld().getGameTime(); }
@@ -638,7 +650,7 @@ public final class SndLifecycleGameTests {
         final BlockPos home, attack, defend, exit;
         UUID firstGeneration;
         int observedRound, warmupRound, resultRound, stage;
-        long warmupStarted, resultDeadline;
+        long warmupStarted, resultDeadline, eliminationTick;
         boolean closed, endedObserved, timeoutObserved;
 
         Run(GameTestHelper helper) throws Exception {
@@ -736,11 +748,11 @@ public final class SndLifecycleGameTests {
             fastStart();
             helper.assertTrue(phase().equals("COUNTDOWN"), "Both teams voted to enter the deployment countdown");
             helper.assertTrue(!AttachmentEditSessionManager.hasSession(red.getUUID())
-                            && red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Starting warmup must restore and close an open refit preview");
-            helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) == 0, "Warmup locks movement");
+                            && red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Starting the countdown must restore and close an open refit preview");
+            helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0, "The deployment countdown must permit walking");
             var blocked = new LivingHurtEvent(red, red.damageSources().playerAttack(blue), 5);
             MinecraftForge.EVENT_BUS.post(blocked);
-            helper.assertTrue(blocked.isCanceled(), "Warmup damage must be canceled through the core event route");
+            helper.assertTrue(blocked.isCanceled(), "Countdown damage must be canceled through the core event route");
             ready(blue, false);
             helper.assertTrue(phase().equals("WAITING") && map.isDeploymentEditable(), "Unready cancels first warmup");
             helper.assertTrue(red.getInventory().getItem(8).is(Items.GOLD_INGOT), "Cancelled warmup must not clear undistributed inventory");
@@ -761,7 +773,7 @@ public final class SndLifecycleGameTests {
         void tick() {
             if (closed) return;
             try {
-                helper.assertTrue(helper.getTick() < 1490, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
+                helper.assertTrue(helper.getTick() < 1810, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
                 switch (stage) {
                     case 0 -> playSixWins();
                     case 1 -> waitForNormalRecovery();
@@ -787,7 +799,8 @@ public final class SndLifecycleGameTests {
                     long elapsed = helper.getTick() - resultDeadline;
                     helper.assertTrue(resultRound == round - 1 && elapsed >= 0 && elapsed <= 1,
                             "Next preparation must start when the previous summary expires, in round " + round);
-                    helper.assertTrue(text("roundWinner").isEmpty() && text("switchSidesNextRound").equals("false"),
+                    helper.assertTrue(text("roundWinner").isEmpty() && text("roundReason").isEmpty()
+                                    && text("switchSidesNextRound").equals("false"),
                             "The round result must clear when the next preparation starts");
                 }
                 warmupRound = round;
@@ -843,6 +856,24 @@ public final class SndLifecycleGameTests {
                 }
                 kill(blue); // duplicate death events cannot produce another result
                 observedRound = round;
+                eliminationTick = helper.getTick();
+            }
+            if (phase.equals("ROUND_RESOLVED")) {
+                helper.assertTrue(helper.getTick() + snapshot(red).remainingTimeTicks() == eliminationTick + 40
+                                && text("roundWinner").isEmpty() && text("roundReason").isEmpty()
+                                && integer("redScore") == round - 1 && integer("blueScore") == 0,
+                        "The elimination result or score appeared during the two-second delay");
+            }
+            if ((phase.equals("ROUND_END") && resultRound != round) || phase.equals("ENDED")) {
+                long elapsed = helper.getTick() - eliminationTick;
+                helper.assertTrue(elapsed >= 40 && elapsed <= 41, "Round result shown after " + elapsed + " ticks");
+                for (var viewer : List.of(red, blue)) {
+                    var result = snapshot(viewer).playerValues();
+                    helper.assertTrue(result.get("roundReason").value().equals("elimination")
+                                    && result.get("roundWinner").value().equals("red")
+                                    && result.get("attackers").value().equals(round <= 3 ? "red" : "blue"),
+                            "The elimination reason must identify the losing side in round " + round);
+                }
             }
             if (phase.equals("ROUND_END")) {
                 var losingView = snapshot(blue).playerValues();

@@ -16,6 +16,7 @@ import com.cdp.codpattern.core.refit.AttachmentEditSessionManager;
 import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
 import com.cdp.codpattern.fpsmatch.room.CodTdmRoomManager;
 import com.cdp.codpattern.snd.SndMatchRules;
+import com.cdp.codpattern.snd.c4.SndC4Content;
 import com.cdp.codpattern.snd.network.SndKillFeedNetwork;
 import com.cdp.codpattern.snd.storage.SndDeployment;
 import com.mojang.logging.LogUtils;
@@ -25,6 +26,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -37,7 +39,8 @@ import java.util.*;
 /** One referee per room. Only the core room tick route advances the round clock. */
 final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEventPort,
         ModeRespawnPolicyPort, ModeKitDistributionPort, ModeRuntimeStatePort {
-    private enum Phase { WAITING, COUNTDOWN, WARMUP, PLAYING, ROUND_END, ENDED }
+    private enum Phase { WAITING, COUNTDOWN, WARMUP, PLAYING, ROUND_RESOLVED, ROUND_END, ENDED }
+    private static final int RESULT_DELAY_TICKS = 40;
 
     private final SndMap map;
     final SndBomb bomb;
@@ -80,6 +83,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     boolean waiting() { return phase == Phase.WAITING; }
     boolean playing() { return phase == Phase.PLAYING; }
     boolean ended() { return phase == Phase.ENDED; }
+    boolean roundResolved() { return phase == Phase.ROUND_RESOLVED; }
     boolean preparing() { return phase == Phase.COUNTDOWN || phase == Phase.WARMUP; }
     boolean activeCombat() { return playing() && currentMatch(); }
     boolean isAttacker(ServerPlayer player) { return player != null && team(player).equals(attackers()); }
@@ -92,9 +96,10 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     UUID matchGeneration() { return generation; }
     int currentRound() { return round; }
     private boolean initialPreparation() { return phase == Phase.COUNTDOWN || (phase == Phase.WARMUP && round == 1); }
-    boolean canAdmit() { return waiting() || playing() || phase == Phase.ROUND_END; }
+    boolean canAdmit() { return waiting() || playing() || phase == Phase.ROUND_END
+            || (roundResolved() && !matchWonAfterRound()); }
     boolean canFight(UUID id) { return playing() && alive.contains(id) && currentMatch(); }
-    String lobbyPhase() { return phase == Phase.ROUND_END ? "PLAYING" : phase.name(); }
+    String lobbyPhase() { return roundResolved() || phase == Phase.ROUND_END ? "PLAYING" : phase.name(); }
     int remainingTicks() { return (int)Math.max(0, (playing() && bomb.planted() ? bomb.fuseDeadline() : deadline) - now()); }
     Map<String, Integer> scores() { return Map.of("red", redScore, "blue", blueScore); }
     Map<UUID, Boolean> readySnapshot() { return Map.copyOf(readyFlags); }
@@ -120,6 +125,16 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         Component text = Component.translatable(key, args);
         members().forEach(p -> p.sendSystemMessage(text));
     }
+    private void onBombPlanted(List<ServerPlayer> members) {
+        var sound = SndC4Content.PLANT_ALERT.getHolder().orElseThrow();
+        for (ServerPlayer viewer : members) {
+            map.syncRuntimeState(viewer);
+            if (team(viewer).equals(defenders())) {
+                viewer.connection.send(new ClientboundSoundEntityPacket(sound, SoundSource.PLAYERS,
+                        viewer.getCamera(), 1F, 1F, viewer.getRandom().nextLong()));
+            }
+        }
+    }
     private Component side(String id) { return Component.translatable("team.codpattern_snd." + id); }
     private void refresh() {
         CodTdmRoomManager.getInstance().markRoomListDirty();
@@ -131,7 +146,8 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         phase = value;
         deadline = ticks == 0 ? 0 : now() + ticks;
         refresh();
-        if (value == Phase.ENDED || previous == Phase.ENDED || value == Phase.ROUND_END || previous == Phase.ROUND_END || value == Phase.COUNTDOWN
+        if (value == Phase.ROUND_RESOLVED || previous == Phase.ROUND_RESOLVED || value == Phase.ENDED || previous == Phase.ENDED
+                || value == Phase.ROUND_END || previous == Phase.ROUND_END || value == Phase.COUNTDOWN
                 || previous == Phase.COUNTDOWN || (previous == Phase.WARMUP && value == Phase.WAITING))
             members().forEach(map::syncRuntimeState);
     }
@@ -210,7 +226,6 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 closeRefit(player);
                 player.stopUsingItem();
                 ThrowableInventoryService.abortSession(player, true);
-                lockPosition(player);
             }
             broadcast("message.codpattern.game.vote_passed");
             phase(Phase.COUNTDOWN, PhaseStateMachine.PRE_GAME_COUNTDOWN_TICKS);
@@ -344,7 +359,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         try {
             var members = members();
             if (members.isEmpty()) { map.termination().finishNormally(map); return; }
-            if (preparing()) members.forEach(this::holdWarmupPosition);
+            if (phase == Phase.WARMUP) members.forEach(this::holdWarmupPosition);
             spectators.tick(members);
             if (playing()) {
                 // Expiring the action clock outranks completing a plant on this same tick.
@@ -353,7 +368,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                     return;
                 }
                 var outcome = bomb.tick();
-                if (outcome == SndBomb.Outcome.PLANTED) members.forEach(map::syncRuntimeState);
+                if (outcome == SndBomb.Outcome.PLANTED) onBombPlanted(members);
                 if (outcome == SndBomb.Outcome.EXPLODED) winRound(attackers(), "exploded");
                 else if (outcome == SndBomb.Outcome.DEFUSED) winRound(defenders(), "defused");
                 else if (bothTeamsParticipating(members)) {
@@ -368,6 +383,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             switch (phase) {
                 case COUNTDOWN, ROUND_END -> startWarmup(members);
                 case WARMUP -> openRound();
+                case ROUND_RESOLVED -> publishRoundResult();
                 case ENDED -> map.termination().finishNormally(map);
                 default -> { }
             }
@@ -382,20 +398,22 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     private void winRound(String id, String reason) {
         if (!playing()) return;
+        bomb.clear();
+        winner = id;
         roundReason = reason;
-        bomb.clear();
-        winner = id;
-        if (id.equals("red")) redScore++; else blueScore++;
-        if (Math.max(redScore, blueScore) >= rules.roundsToWin()) finish(id);
-        else phase(Phase.ROUND_END, rules.roundResultTicks());
-        // Publish the result before retiring the bomb camera so its viewer sees the result card immediately.
-        spectators.tick(members());
+        phase(Phase.ROUND_RESOLVED, RESULT_DELAY_TICKS);
     }
-    private void finish(String id) {
-        bomb.clear();
-        winner = id;
-        broadcast("message.codpattern_snd.match_won", side(id), redScore, blueScore);
-        phase(Phase.ENDED, rules.matchResultTicks());
+    private boolean matchWonAfterRound() {
+        return ("red".equals(winner) ? redScore : blueScore) + 1 >= rules.roundsToWin();
+    }
+    private void publishRoundResult() {
+        boolean matchWon = matchWonAfterRound();
+        if ("red".equals(winner)) redScore++; else blueScore++;
+        if (matchWon) {
+            broadcast("message.codpattern_snd.match_won", side(winner), redScore, blueScore);
+            phase(Phase.ENDED, rules.matchResultTicks());
+        } else phase(Phase.ROUND_END, rules.roundResultTicks());
+        spectators.tick(members());
     }
     void stop() {
         bomb.clear();
@@ -461,10 +479,10 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 "blueScore", ModePlayerValue.ofInt(blueScore), "attackers", ModePlayerValue.ofString(attackers()),
                 "redAlive", ModePlayerValue.ofInt(aliveCount("red", members)), "blueAlive", ModePlayerValue.ofInt(aliveCount("blue", members)),
                 "role", ModePlayerValue.ofString(team(viewer).equals(attackers()) ? "attack" : "defend"),
-                "alive", ModePlayerValue.ofBoolean(alive.contains(viewer.getUUID())), "roundWinner", ModePlayerValue.ofString(winner)));
+                "alive", ModePlayerValue.ofBoolean(alive.contains(viewer.getUUID())), "roundWinner", ModePlayerValue.ofString(roundResolved() ? "" : winner)));
         values.put("redTotal", ModePlayerValue.ofInt(redTotal));
         values.put("blueTotal", ModePlayerValue.ofInt(blueTotal));
-        values.put("roundReason", ModePlayerValue.ofString(roundReason));
+        values.put("roundReason", ModePlayerValue.ofString(roundResolved() ? "" : roundReason));
         if (phase == Phase.ROUND_END) values.put("roundResultTicks", ModePlayerValue.ofInt(rules.roundResultTicks()));
         if (ended()) values.put("matchResultTicks", ModePlayerValue.ofInt(rules.matchResultTicks()));
         values.put("switchSidesNextRound", ModePlayerValue.ofBoolean(phase == Phase.ROUND_END

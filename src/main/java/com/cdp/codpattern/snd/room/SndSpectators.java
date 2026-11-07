@@ -125,7 +125,9 @@ final class SndSpectators {
     }
 
     private void update(ServerPlayer player, Session session) {
-        if (!session.blackoutReady || now() < session.earliestFollowTick) {
+        // Keep the camera at the objective while the explosion plays, even after the C4 is gone.
+        if ((session.stage == Stage.BOMB && map.rounds.roundResolved())
+                || !session.blackoutReady || now() < session.earliestFollowTick) {
             hold(player, session);
             return;
         }

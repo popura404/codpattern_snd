@@ -4,13 +4,16 @@ import com.cdp.codpattern.client.gui.refit.BackPackSelectButton;
 import com.cdp.codpattern.client.gui.screen.BackpackMenuScreen;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
+import com.cdp.codpattern.snd.client.SndWarmupClientActions;
 import com.cdp.codpattern.snd.room.SndBomb;
 import com.cdp.codpattern.snd.room.SndMap;
 import com.tacz.guns.api.item.IGun;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.player.Input;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.client.event.MovementInputUpdateEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import org.lwjgl.glfw.GLFW;
@@ -45,7 +48,19 @@ final class OpeningClientProbe {
         int round = SndBombClientInput.number(state, "round", 0);
         if (phase.equals("WAITING")) return false;
         String key = phase + "/" + round;
-        if (transitions.isEmpty() || !transitions.get(transitions.size() - 1).equals(key)) transitions.add(key);
+        if (transitions.isEmpty() || !transitions.get(transitions.size() - 1).equals(key)) {
+            transitions.add(key);
+            if (phase.equals("COUNTDOWN") || phase.equals("WARMUP")) {
+                var input = new Input();
+                input.up = true;
+                input.forwardImpulse = 1;
+                MinecraftForge.EVENT_BUS.post(new MovementInputUpdateEvent(mc.player, input));
+                boolean canWalk = phase.equals("COUNTDOWN");
+                require(input.up == canWalk && input.forwardImpulse == (canWalk ? 1 : 0),
+                        "Incorrect forward input in " + key);
+                require(SndWarmupClientActions.combatBlocked(mc.player), "Combat input was enabled in " + key);
+            }
+        }
         if (key.equals("WARMUP/1") && blackFrame && !selected) {
             if (!escSent) {
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), GLFW.GLFW_KEY_ESCAPE, 0, GLFW.GLFW_PRESS, 0);
@@ -102,7 +117,7 @@ final class OpeningClientProbe {
             }, mc.getSingleplayerServer());
             endedRound = true;
         } else if (key.equals("PLAYING/2")) {
-            require(transitions.equals(List.of("COUNTDOWN/0", "WARMUP/1", "PLAYING/1", "ROUND_END/1", "WARMUP/2", "PLAYING/2")),
+            require(transitions.equals(List.of("COUNTDOWN/0", "WARMUP/1", "PLAYING/1", "ROUND_RESOLVED/1", "ROUND_END/1", "WARMUP/2", "PLAYING/2")),
                     "Unexpected opening or round sequence: " + transitions);
             require(secondWarmupFrame, "No ordinary second-round warmup frame");
             require(generation != null && generation.equals(room.matchGeneration()), "Match started a second time");

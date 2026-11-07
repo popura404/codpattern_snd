@@ -44,7 +44,7 @@ public final class SndRoundHud {
 
     private static Optional<ModeRuntimeStateSnapshot> activeSnapshot() {
         return SndBombClientInput.snapshot().filter(snapshot -> switch (snapshot.phaseKey()) {
-            case "WARMUP", "PLAYING", "ROUND_END", "ENDED" -> true;
+            case "WARMUP", "PLAYING", "ROUND_RESOLVED", "ROUND_END", "ENDED" -> true;
             default -> false;
         });
     }
@@ -65,7 +65,7 @@ public final class SndRoundHud {
         }
         SndKillFeedHud.render(gui, snapshot, 8, feedY, Math.min(240, width / 2 - 10), feedBottom);
         if (SndSpectatorClient.watchingBomb()) return;
-        if (subject != null) renderPlayerStatus(gui, mc, subject, width, height, snapshot);
+        if (subject != null && !subject.isSpectator()) renderPlayerStatus(gui, mc, subject, width, height, snapshot);
         SndEquipmentHud.render(gui, mc, width, height, snapshot);
         if ("PLAYING".equals(snapshot.phaseKey()) && "true".equals(value(snapshot, "alive", "false"))) {
             renderInteraction(gui, mc, width, height, snapshot);
@@ -88,8 +88,9 @@ public final class SndRoundHud {
 
         int infoWidth = Math.max(rowWidth, Math.min(178, width / 2 - 18));
         y += 2 * rowHeight + 7;
-        // The opening already displays the first round's preparation clock in the center.
-        if ("WARMUP".equals(state.phaseKey()) && SndBombClientInput.number(state, "round", 0) == 1)
+        // The first warmup has a central clock. The resolved round has no live action or fuse clock.
+        if ("ROUND_RESOLVED".equals(state.phaseKey())
+                || ("WARMUP".equals(state.phaseKey()) && SndBombClientInput.number(state, "round", 0) == 1))
             return y + (compact ? 4 : 10);
         boolean planted = "PLANTED".equals(value(state, "bombState", "INACTIVE"));
         int ticks = planted ? SndBombClientInput.number(state, "fuseRemaining", state.remainingTimeTicks()) : state.remainingTimeTicks();
@@ -114,9 +115,7 @@ public final class SndRoundHud {
                 y = drawLines(gui, font, Component.translatable("hud.codpattern_snd.winner",
                         Component.translatable("team.codpattern_snd." + winner)), x, y, infoWidth, SndTheme.teamColor(winner, viewerTeam));
             }
-            String reason = value(state, "roundReason", "");
-            if (!reason.isEmpty()) y = drawLines(gui, font, Component.translatable("hud.codpattern_snd.reason." + reason),
-                    x, y, infoWidth, 0xFFDDDDDD);
+            y = drawLines(gui, font, SndRoundResultHud.reasonText(state), x, y, infoWidth, 0xFFDDDDDD);
         }
         return y + (compact ? 4 : 10);
     }

@@ -120,14 +120,20 @@ public final class SndSpectatorClient {
     }
 
     public static boolean hidesHud() {
-        return controlled() && (!targetFrameRendered || !targetReady());
+        return controlled() && !showingResolvedRound() && (!targetFrameRendered || !targetReady());
+    }
+
+    private static boolean showingResolvedRound() {
+        return SndBombClientInput.snapshot().filter(snapshot -> "ROUND_RESOLVED".equals(snapshot.phaseKey())
+                && state.roomKey().equals(snapshot.roomKey()) && state.round() == SndBombClientInput.number(snapshot, "round", 0)
+                && state.generation().toString().equals(SndBombClientInput.value(snapshot, "generation", ""))).isPresent();
     }
 
     public static boolean watchingBomb() { return controlled() && state.stage() == Stage.BOMB; }
 
     /** Draw after the world/HUD but before screens, including F1-hidden HUD frames. */
     public static void render() {
-        if (!controlled()) return;
+        if (!controlled() || showingResolvedRound()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.getOverlay() != null) return;
         if (targetFrameRendered && targetReady()) return;

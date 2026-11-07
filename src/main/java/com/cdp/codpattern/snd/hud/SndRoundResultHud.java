@@ -60,6 +60,22 @@ public final class SndRoundResultHud {
         return Math.max(0F, state.remainingTimeTicks() - sinceSnapshot);
     }
 
+    public static Component reasonText(ModeRuntimeStateSnapshot state) {
+        String reason = SndBombClientInput.value(state, "roundReason", "");
+        String detail = switch (reason) {
+            case "defused", "exploded", "timeout" -> reason;
+            case "elimination", "forfeit" -> {
+                String winner = SndBombClientInput.value(state, "roundWinner", "");
+                String attackers = SndBombClientInput.value(state, "attackers", "");
+                if (winner.isEmpty() || attackers.isEmpty()) yield reason;
+                String losingSide = winner.equals(attackers) ? "defenders" : "attackers";
+                yield losingSide + ("elimination".equals(reason) ? "_eliminated" : "_forfeited");
+            }
+            default -> "";
+        };
+        return detail.isEmpty() ? Component.empty() : Component.translatable("hud.codpattern_snd.reason." + detail);
+    }
+
     public static void render(ModeRuntimeStateSnapshot state, float partialTick) {
         if ("ENDED".equals(state.phaseKey())) {
             SndMatchResultHud.render(state, partialTick);
@@ -96,13 +112,15 @@ public final class SndRoundResultHud {
                 withAlpha(0x10141C, alpha * 4 / 5), withAlpha(0x1A202A, alpha * 4 / 5));
         gui.fill(left, top + cardHeight - 3, right, top + cardHeight, withAlpha(winnerColor, alpha));
         gui.pose().pushPose();
-        gui.pose().translate(center, height / 2 - (switching ? 21 : 9), 0);
+        int titleY = height / 2 - (switching ? 27 : 19);
+        gui.pose().translate(center, titleY, 0);
         gui.pose().scale(2.05F, 2.05F, 1F);
         gui.drawCenteredString(mc.font, Component.translatable(won ? "hud.codpattern_snd.round_victory"
                 : "hud.codpattern_snd.round_defeat"), 0, 0, withAlpha(winnerColor, alpha));
         gui.pose().popPose();
+        gui.drawCenteredString(mc.font, reasonText(state), center, titleY + 27, withAlpha(0xF3F3F3, alpha));
         if (switching) gui.drawCenteredString(mc.font, Component.translatable("hud.codpattern_snd.switch_sides"),
-                center, height / 2 + 11, withAlpha(SndTheme.LIGHT, alpha));
+                center, titleY + 45, withAlpha(SndTheme.LIGHT, alpha));
         int seconds = Mth.ceil(remaining / 20F);
         gui.drawCenteredString(mc.font, Component.translatable("hud.codpattern_snd.next_round_in", seconds), center,
                 height - (bandHeight + mc.font.lineHeight) / 2, withAlpha(0xF5F5F5, alpha));

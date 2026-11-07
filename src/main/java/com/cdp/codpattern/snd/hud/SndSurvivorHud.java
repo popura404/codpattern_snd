@@ -38,11 +38,15 @@ public final class SndSurvivorHud {
     }
     private SndSurvivorHud() {}
 
+    private static boolean showsSurvivors(ModeRuntimeStateSnapshot state) {
+        return "PLAYING".equals(state.phaseKey()) || "ROUND_RESOLVED".equals(state.phaseKey());
+    }
+
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         var state = mc.level == null ? null : SndBombClientInput.snapshot().orElse(null);
-        if (state == null || !"PLAYING".equals(state.phaseKey())) {
+        if (state == null || !showsSurvivors(state)) {
             round = null;
             connection = null;
             flashUntil = 0;
@@ -61,7 +65,7 @@ public final class SndSurvivorHud {
     }
 
     static void render(GuiGraphics gui, Font font, int width, int height, ModeRuntimeStateSnapshot state, float partialTick) {
-        if (!"PLAYING".equals(state.phaseKey()) || round == null || !round.equals(Round.of(state))) return;
+        if (!showsSurvivors(state) || round == null || !round.equals(Round.of(state))) return;
         String team = SndBombClientInput.value(state, "team", "");
         if (!"red".equals(team) && !"blue".equals(team)) return;
         int redSlots = Mth.clamp(SndBombClientInput.number(state, "redTotal", 0), 0, SndMap.TEAM_LIMIT);
