@@ -46,7 +46,7 @@ mixin {
 }
 
 // Use the sibling release JAR when developing both projects together.
-def mainJar = file(findProperty('codpatternJar') ?: '../codPattern/build/reobfJar/output.jar')
+def mainJar = file(findProperty('codpatternJar') ?: "../codPattern/build/libs/codpattern-${codpattern_version}.jar")
 repositories {
     if (mainJar.isFile()) {
         ivy {

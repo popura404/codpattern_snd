@@ -12,9 +12,11 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.*;
 import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
@@ -37,7 +39,9 @@ public final class MarkerRenderProbe {
             "defend-unplanted", "defend-ground-injected", "defend-carried-injected", "attack-far-carrier",
             "attack-tracked-carrier", "own-empty", "own-carrier", "follow-empty", "follow-carrier",
             "attack-sites-swapped", "defend-sites-swapped", "attack-planted-A", "attack-planted-B",
-            "defend-planted-A", "defend-planted-B"};
+            "defend-planted-A", "defend-planted-B", "floor-empty", "attack-floor-sites", "defend-floor-sites",
+            "attack-floor-planted-A", "defend-floor-planted-A", "attack-floor-planted-B", "defend-floor-planted-B"};
+    private static final int FLOOR_Y = 242;
     private static boolean loading, done;
     private static int scene = -1, frames, ticks;
     private static CompletableFuture<Void> prepare;
@@ -69,6 +73,11 @@ public final class MarkerRenderProbe {
                         server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
                         server.overworld().setDayTime(3000);
                         server.overworld().setWeatherParameters(100000, 0, false, false);
+                        for (BlockPos block : BlockPos.betweenClosed(-2, FLOOR_Y - 1, 3, 20, FLOOR_Y - 1, 14)) {
+                            server.overworld().setBlockAndUpdate(block, Blocks.SMOOTH_STONE.defaultBlockState());
+                        }
+                        // This block covers one section of A's far edge when viewed from above.
+                        server.overworld().setBlockAndUpdate(new BlockPos(14, FLOOR_Y, 10), Blocks.SMOOTH_STONE.defaultBlockState());
                         var player = server.getPlayerList().getPlayer(id);
                         player.setNoGravity(true);
                         player.teleportTo(server.overworld(), 8.5, 256, 8.5, 0, -30);
@@ -105,8 +114,10 @@ public final class MarkerRenderProbe {
         frames = 0;
         String name = SCENES[index];
         boolean follow = name.startsWith("follow"), overhead = follow || name.startsWith("own");
+        boolean floor = name.contains("floor");
         var camera = follow ? carrier : mc.player;
-        look(camera, overhead ? -90 : -30);
+        if (floor) mc.options.fov().set(70);
+        look(camera, floor ? 90 : overhead ? -90 : -30);
         mc.setCameraEntity(camera);
         Vec3 eye = camera.getEyePosition();
         Vec3 forward = camera.getViewVector(1), up = camera.getUpVector(1), right = forward.cross(up);
@@ -117,13 +128,17 @@ public final class MarkerRenderProbe {
         boolean swapped = name.endsWith("-swapped");
         values.put("team", ModePlayerValue.ofString(defend != swapped ? "blue" : "red"));
         values.put("round", ModePlayerValue.ofInt(swapped ? 4 : 2));
-        if (!"empty".equals(name) && !overhead) {
+        if (floor && !name.equals("floor-empty")) {
+            floorSite(values, "siteA", 11, 6, 7, 5);
+            floorSite(values, "siteB", 1, 5, 4, 7);
+        } else if (!floor && !"empty".equals(name) && !overhead) {
             point(values, "siteA", eye.add(forward.scale(700)).add(right.scale(-360)).add(up.scale(225)));
             point(values, "siteB", eye.add(forward.scale(850)).add(right.scale(410)).add(up.scale(270)));
         }
         // Keep the square C4 markers clear of the crosshair and the attack-strength indicator.
         Vec3 bomb = eye.add(forward.scale(660)).add(up.scale(-160));
         String state = "INACTIVE";
+        if (floor && name.endsWith("-sites")) state = defend ? "UNPLANTED" : "CARRIED";
         if (name.contains("unplanted")) state = "UNPLANTED";
         if (name.contains("ground")) state = "GROUND";
         if (name.contains("carrier") || name.contains("carried")) state = "CARRIED";
@@ -137,8 +152,15 @@ public final class MarkerRenderProbe {
                     : name.contains("tracked") ? carrier.getId() : 1_900_002));
         }
         values.put("bombState", ModePlayerValue.ofString(state));
-        values.put("bombCarrying", ModePlayerValue.ofBoolean("own-carrier".equals(name)));
+        values.put("bombCarrying", ModePlayerValue.ofBoolean("own-carrier".equals(name) || "attack-floor-sites".equals(name)));
         ClientModeRuntimeState.update(new ModeRuntimeStateSnapshot(ROOM, "PLAYING", 1200, List.of(), values, List.of(), index + 1));
+    }
+
+    private static void floorSite(Map<String, ModePlayerValue> values, String prefix, int x, int z, int width, int depth) {
+        point(values, prefix, new Vec3(x + width / 2., FLOOR_Y - .5, z + depth / 2.));
+        values.put(prefix + "Width", ModePlayerValue.ofInt(width));
+        values.put(prefix + "Depth", ModePlayerValue.ofInt(depth));
+        values.put(prefix + "FloorY", ModePlayerValue.ofInt(FLOOR_Y));
     }
 
     private static void point(Map<String, ModePlayerValue> values, String prefix, Vec3 p) {

@@ -1,12 +1,13 @@
 """Check paired real-client screenshots of S&D world markers; needs Pillow."""
 import json
+import math
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
 run = Path(sys.argv[1])
-assert (run / "capture-result.txt").read_text().startswith("Captured 19 "), "Marker scenes were not captured"
+assert (run / "capture-result.txt").read_text().startswith("Captured 26 "), "Marker scenes were not captured"
 photos = {p.stem: Image.open(p).convert("RGB") for p in (run / "screenshots").glob("*.png")}
 width, height = photos["empty"].size
 # Each site crop contains only sky around its marker, outside the round HUD.
@@ -109,5 +110,57 @@ for state in ("defend-unplanted", "defend-ground-injected", "defend-carried-inje
     compare(state, "defend-sites", far_bomb, False)
 compare("own-carrier", "own-empty", overhead, False)
 compare("follow-carrier", "follow-empty", overhead, False)
+
+
+def floor_outline(scene, site, color):
+    # The first-person camera looks straight down from (8.5, 257.62, 8.5), with a vertical FOV of 70°.
+    # Determine the expected four outer edges independently of the captured colors.
+    blocks_to_pixels = height / (2 * math.tan(math.radians(35)) * (257.62 - 242))
+    x, z, w, d = (11, 6, 7, 5) if site == "A" else (1, 5, 4, 7)
+    right = round(width / 2 + (8.5 - x) * blocks_to_pixels)
+    bottom = round(height / 2 + (8.5 - z) * blocks_to_pixels)
+    left = round(right - w * blocks_to_pixels)
+    top = round(bottom - d * blocks_to_pixels)
+    image = photos[scene]
+    r, _, b = image.split()
+    red = ImageChops.subtract(r, b)
+    blue = ImageChops.subtract(b, r)
+    accent = (red if color == "red" else blue) if color else ImageChops.lighter(red, blue)
+    mask = ImageChops.multiply(accent.point(lambda c: 255 if c > 38 else 0),
+                               change_mask(image, photos["floor-empty"], 25))
+    tolerance = max(3, round(.27 * blocks_to_pixels))
+    if color is None:
+        area = mask.crop((left - tolerance, top - tolerance, right + tolerance, bottom + tolerance))
+        assert area.histogram()[255] < 12, (scene, site, "inactive site still visible")
+        return
+
+    for y in (top, bottom):
+        edge = mask.crop((left + tolerance, y - tolerance, right - tolerance, y + tolerance + 1))
+        assert sum(edge.getprojection()[0]) > edge.width * .70, (scene, site, y, "missing horizontal border", color)
+    for x_edge in (left, right):
+        edge = mask.crop((x_edge - tolerance, top + tolerance, x_edge + tolerance + 1, bottom - tolerance))
+        assert sum(edge.getprojection()[1]) > edge.height * .85, (scene, site, x_edge, "missing vertical border", color)
+
+    # Exclude the floating action label from the empty-interior check. Its higher world Y shifts its projection.
+    label_x = round(width / 2 + (8.5 - x - w / 2) * blocks_to_pixels * (257.62 - 242) / (257.62 - 243.1))
+    pad = round(height * .05)
+    mask.paste(0, (label_x - pad, height // 2 - pad, label_x + pad, height // 2 + pad))
+    inset = round(.45 * blocks_to_pixels)
+    inside = mask.crop((left + inset, top + inset, right - inset, bottom - inset))
+    assert inside.histogram()[255] < 12, (scene, site, "expected hollow border")
+    if site == "A":
+        # The stone block above the middle of A's far edge occludes this portion of the line.
+        center = (left + right) // 2
+        half = max(1, round(.15 * blocks_to_pixels))
+        hidden = mask.crop((center - half, top - tolerance, center + half + 1, top + tolerance + 1))
+        assert hidden.histogram()[255] < 3, (scene, site, "ground marking visible through stone")
+
+
+for letter in ("A", "B"):
+    floor_outline("attack-floor-sites", letter, "red")
+    floor_outline("defend-floor-sites", letter, "blue")
+    for planted in ("A", "B"):
+        for role, color in (("attack", "blue"), ("defend", "red")):
+            floor_outline(f"{role}-floor-planted-{planted}", letter, color if letter == planted else None)
 print(json.dumps({"viewport": [width, height], "markerSizes": dimensions,
                   "plateTransmission": transmitted, "changedPixels": counts}, indent=2))

@@ -337,7 +337,7 @@ public final class SndSpectatorClientProbe {
         for (var member : all) {
             var data = BackpackConfigRepository.loadOrCreatePlayer(member.getUUID().toString(), ConfigPath.SERVERBACKPACK.getPath(server));
             var bag = new BackpackConfig.Backpack("Spectator smoke");
-            bag.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:diamond", 1));
+            bag.setItem_MAP("primary", BackpackConfig.itemDataP2);
             data.getBackpacks_MAP().put(1, bag);
             data.setSelectedBackpack(1);
             require(ModeRoomInteractionService.joinRoom(member, ROOM, member == killer ? "blue" : "red").success(), "Probe room admission failed");

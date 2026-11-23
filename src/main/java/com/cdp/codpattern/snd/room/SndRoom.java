@@ -158,7 +158,7 @@ final class SndRoom implements ModeRoomReadPort, ModeRoomLifecyclePort, TeamRoom
     @Override public boolean hasMatchEndTeleportPoint() { return matchEndTeleportPoint().isPresent(); }
     @Override public void syncToClient() { map.syncToClient(); }
     @Override public ModeForceEndHandler forceEndHandler() { return map.forceEndHandler(); }
-    // CodPattern 0.8.18b's room screen sends these fixed IDs from its red and blue buttons.
+    // CodPattern's room screen sends these fixed IDs from its red and blue buttons.
     private static String teamId(String name) {
         if ("kortac".equals(name)) return "red";
         if ("specgru".equals(name)) return "blue";

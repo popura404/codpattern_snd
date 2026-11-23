@@ -152,7 +152,7 @@ public final class SndBombGameTests {
         s.once(() -> {
             var layout = f.map.deployment();
             // Both selected corners are floor blocks, one block below the player's feet.
-            var flatA = new AreaData(f.a.offset(-1, -1, -1), f.a.offset(1, -1, 1));
+            var flatA = new AreaData(f.a.offset(1, -1, 2), f.a.offset(-1, -1, -2));
             f.map.replaceDeployment(new SndDeployment(layout.attackSpawns(), layout.defendSpawns(), layout.pickup(),
                     Optional.of(flatA), layout.siteB(), layout.endPoint()));
             f.check(f.map.deployment().problems(f.map).isEmpty(), "Floor-only site selection was rejected");
@@ -160,6 +160,14 @@ public final class SndBombGameTests {
         });
         s.await(f::playing);
         s.once(() -> {
+            for (var viewer : List.of(f.red, f.blue)) {
+                f.check(f.number(viewer, "siteAWidth") == 3 && f.number(viewer, "siteADepth") == 5
+                                && f.number(viewer, "siteAFloorY") == f.a.getY(),
+                        "Site A perimeter did not match the selected floor blocks");
+                f.check(f.number(viewer, "siteBWidth") == 3 && f.number(viewer, "siteBDepth") == 3
+                                && f.number(viewer, "siteBFloorY") == f.b.getY() + 1,
+                        "Site B perimeter did not use its own lower selection");
+            }
             // The fixture normally joins only the UUID lookup. Positional sounds use vanilla's broadcast list.
             f.soundBroadcastPlayers = ObfuscationReflectionHelper.getPrivateValue(PlayerList.class, f.red.server.getPlayerList(), "f_11196_");
             f.soundBroadcastPlayers.addAll(List.of(f.red2, f.red3));
@@ -913,7 +921,7 @@ public final class SndBombGameTests {
                 level.addNewPlayer(player);
                 var data = BackpackConfigRepository.loadOrCreatePlayer(player.getUUID().toString(), ConfigPath.SERVERBACKPACK.getPath(player.server));
                 var bag = new BackpackConfig.Backpack("bomb test");
-                bag.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:diamond", 1));
+                bag.setItem_MAP("primary", BackpackConfig.itemDataP2);
                 data.getBackpacks_MAP().put(1, bag);
                 data.setSelectedBackpack(1);
             }

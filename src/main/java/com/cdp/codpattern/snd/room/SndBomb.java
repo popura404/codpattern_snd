@@ -19,6 +19,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -36,6 +37,10 @@ public final class SndBomb {
     public static final double DEFUSE_VERTICAL_RANGE = 2.5;
     public static final int HEARTBEAT_TICKS = 15;
     public static final int RELEASE_GRACE_TICKS = 2;
+    private static final List<String> OPTIONAL_SNAPSHOT_KEYS = List.of(
+            "bombX", "bombY", "bombZ", "bombCarrierName", "bombCarrierEntityId", "mapDimension",
+            "siteAx", "siteAy", "siteAz", "siteAWidth", "siteADepth", "siteAFloorY",
+            "siteBx", "siteBy", "siteBz", "siteBWidth", "siteBDepth", "siteBFloorY");
     private final SndMap map;
     private final Map<UUID, Long> sequences = new HashMap<>();
     private final Map<UUID, String> lastPrompts = new HashMap<>();
@@ -459,8 +464,7 @@ public final class SndBomb {
 
     /** Every recipient receives a separately built view; hidden objective coordinates are absent. */
     public void addSnapshot(ServerPlayer viewer, Map<String, ModePlayerValue> values) {
-        for (String key : new String[]{"bombX", "bombY", "bombZ", "bombCarrierName", "bombCarrierEntityId",
-                "siteAx", "siteAy", "siteAz", "siteBx", "siteBy", "siteBz", "mapDimension"}) values.remove(key);
+        for (String key : OPTIONAL_SNAPSHOT_KEYS) values.remove(key);
         boolean member = viewer != null && map.checkGameHasPlayer(viewer);
         boolean attack = member && map.isAttacker(viewer);
         boolean present = member && current() && state != State.INACTIVE;
@@ -475,8 +479,8 @@ public final class SndBomb {
         values.put("fuseRemaining", ModePlayerValue.ofInt(present && planted() ? (int)Math.max(0, fuseDeadline - now()) : 0));
         if (member) {
             values.put("mapDimension", ModePlayerValue.ofString(map.getServerLevel().dimension().location().toString()));
-            map.deployment().siteA().ifPresent(area -> addCoordinates(values, "siteA", area.getBlockInclusiveAABB().getCenter()));
-            map.deployment().siteB().ifPresent(area -> addCoordinates(values, "siteB", area.getBlockInclusiveAABB().getCenter()));
+            map.deployment().siteA().ifPresent(area -> addSite(values, "siteA", area));
+            map.deployment().siteB().ifPresent(area -> addSite(values, "siteB", area));
         }
         if (present && !hidden) {
             Vec3 visiblePosition = position;
@@ -497,6 +501,15 @@ public final class SndBomb {
         values.put("actionTotal", ModePlayerValue.ofInt(total));
         values.put("actionProgress", ModePlayerValue.ofInt(using ? (int)Math.min(total, Math.max(0, now() - operation.started)) : 0));
         values.put("bombPrompt", ModePlayerValue.ofString(present ? interactionPrompt(viewer) : "none"));
+    }
+
+    private static void addSite(Map<String, ModePlayerValue> values, String prefix, AreaData site) {
+        var bounds = site.getBlockInclusiveAABB();
+        addCoordinates(values, prefix, bounds.getCenter());
+        values.put(prefix + "Width", ModePlayerValue.ofInt((int) bounds.getXsize()));
+        values.put(prefix + "Depth", ModePlayerValue.ofInt((int) bounds.getZsize()));
+        // Deployment stores the clicked floor blocks. Draw on the upper face of the lower selection.
+        values.put(prefix + "FloorY", ModePlayerValue.ofInt((int) bounds.minY + 1));
     }
 
     private static void addCoordinates(Map<String, ModePlayerValue> values, String prefix, Vec3 pos) {

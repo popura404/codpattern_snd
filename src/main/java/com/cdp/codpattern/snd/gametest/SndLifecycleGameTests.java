@@ -5,6 +5,7 @@ import com.cdp.codpattern.app.match.runtime.termination.ForceEndCoordinator;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.app.match.service.ModeRoomInteractionService;
 import com.cdp.codpattern.app.refit.service.AttachmentPresetRequestService;
+import com.cdp.codpattern.compat.tacz.TaczGatewayProvider;
 import com.cdp.codpattern.config.backpack.BackpackConfig;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.config.path.ConfigPath;
@@ -58,6 +59,9 @@ import java.util.UUID;
 @GameTestHolder("codpattern_snd")
 @PrefixGameTestTemplate(false)
 public final class SndLifecycleGameTests {
+    private static final String FIRST_PRIMARY = "tacz:hk_g3";
+    private static final String SECOND_PRIMARY = "tacz:ak47";
+
     private SndLifecycleGameTests() { }
 
     @GameTest(template = "empty", batch = "snd_two_way_damage", timeoutTicks = 650)
@@ -307,7 +311,7 @@ public final class SndLifecycleGameTests {
                     case 3 -> {
                         if (run.phase().equals("WARMUP")) return;
                         var state = run.snapshot(run.red);
-                        require(state.phaseKey().equals("PLAYING") && run.red.getInventory().getItem(0).is(Items.DIAMOND)
+                        require(state.phaseKey().equals("PLAYING") && run.hasPrimary(FIRST_PRIMARY)
                                 && run.integer("redAlive") == 1 && run.integer("blueAlive") == 0, "Solo player could not enter combat");
                         deadline = state.revision() + state.remainingTimeTicks();
                         stage++;
@@ -419,7 +423,7 @@ public final class SndLifecycleGameTests {
                         helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline
                                         && now() - firstReadyAt >= 500,
                                 "First preparation ended before fifteen full server seconds");
-                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.IRON_INGOT),
+                        helper.assertTrue(run.hasPrimary(SECOND_PRIMARY),
                                 "The backpack selected during preparation must be issued in this round");
                         helper.assertTrue(!run.map.isPreparing() && run.red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0,
                                 "Combat must release preparation restrictions");
@@ -438,7 +442,7 @@ public final class SndLifecycleGameTests {
                         helper.assertTrue(run.integer("round") == 2, "Expected the second round");
                         preparation(100);
                         run.selectBag(run.red, 1);
-                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.IRON_INGOT),
+                        helper.assertTrue(run.hasPrimary(SECOND_PRIMARY),
                                 "Later preparation must also wait until combat before issuing the new backpack");
                         disturbPosition();
                         stage = 5;
@@ -451,7 +455,7 @@ public final class SndLifecycleGameTests {
                         if (run.phase().equals("WARMUP")) return;
                         helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline,
                                 "Later preparation ended before five full server seconds");
-                        helper.assertTrue(run.red.getInventory().getItem(0).is(Items.DIAMOND),
+                        helper.assertTrue(run.hasPrimary(FIRST_PRIMARY),
                                 "Second-round preparation selection was deferred to the wrong round");
                         var result = run.termination.forceEnd(helper.getLevel().getServer().createCommandSourceStack(),
                                 run.map.roomId(), run.termination.generation(run.map.roomId()));
@@ -705,15 +709,22 @@ public final class SndLifecycleGameTests {
             for (var player : players) {
                 var data = BackpackConfigRepository.loadOrCreatePlayer(player.getUUID().toString(),
                         ConfigPath.SERVERBACKPACK.getPath(player.server));
-                var first = new BackpackConfig.Backpack("cycle first");
-                first.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:diamond", 1));
-                var second = new BackpackConfig.Backpack("cycle next");
-                second.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:iron_ingot", 1));
-                data.getBackpacks_MAP().put(1, first);
-                data.getBackpacks_MAP().put(2, second);
+                data.getBackpacks_MAP().put(1, backpackWithPrimary("cycle first", FIRST_PRIMARY));
+                data.getBackpacks_MAP().put(2, backpackWithPrimary("cycle next", SECOND_PRIMARY));
                 data.setSelectedBackpack(1);
             }
             BackpackConfigRepository.save();
+        }
+
+        private static BackpackConfig.Backpack backpackWithPrimary(String name, String gunId) {
+            var kit = new BackpackConfig.Backpack(name);
+            kit.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("tacz:modern_kinetic_gun", 1,
+                    "{GunId:\"" + gunId + "\"}"));
+            return kit;
+        }
+
+        boolean hasPrimary(String gunId) {
+            return TaczGatewayProvider.gateway().resolveGunId(red.getInventory().getItem(0)).filter(gunId::equals).isPresent();
         }
 
         void startPvpMatch() {
@@ -813,7 +824,7 @@ public final class SndLifecycleGameTests {
             if (phase.equals("PLAYING") && round > observedRound) {
                 helper.assertTrue(helper.getTick() - warmupStarted >= 19, "Countdown advanced faster than the server tick clock");
                 helper.assertTrue(red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0, "Action must unlock movement");
-                helper.assertTrue(red.getInventory().getItem(0).is(round == 1 ? Items.DIAMOND : Items.IRON_INGOT),
+                helper.assertTrue(hasPrimary(round == 1 ? FIRST_PRIMARY : SECOND_PRIMARY),
                         "Selected backpack was not distributed at round start " + round);
                 helper.assertTrue(!red.isSpectator() && !blue.isSpectator(), "Round participants need one fresh life");
                 var enemyHit = new LivingHurtEvent(blue, blue.damageSources().playerAttack(red), 5);
@@ -823,12 +834,12 @@ public final class SndLifecycleGameTests {
                     // A real valid gun preset would swap the live inventory without the addon guard.
                     helper.assertTrue(AttachmentPresetRequestService.prepare(red, UUID.randomUUID(), 3, "primary").isEmpty()
                                     && !AttachmentEditSessionManager.hasSession(red.getUUID())
-                                    && red.getInventory().getItem(0).is(Items.DIAMOND), "Combat refit opened or changed the live inventory");
+                                    && hasPrimary(FIRST_PRIMARY), "Combat refit opened or changed the live inventory");
                     var selected = BackpackConfigRepository.getOrCreatePlayerData(red.getUUID().toString());
                     selected.setSelectedBackpack(2);
                     BackpackConfigRepository.save();
                     map.roomHandle().kitDistributionPort().orElseThrow().onBackpackSelected(red, 2);
-                    helper.assertTrue(red.getInventory().getItem(0).is(Items.DIAMOND), "Selecting a bag must not refresh combat inventory");
+                    helper.assertTrue(hasPrimary(FIRST_PRIMARY), "Selecting a bag must not refresh combat inventory");
                     join(late, "blue");
                     helper.assertTrue(late.isSpectator() && integer("blueAlive") == 1, "Late join must wait for the next round");
                     helper.assertTrue(integer("redTotal") == 1 && integer("blueTotal") == 1,

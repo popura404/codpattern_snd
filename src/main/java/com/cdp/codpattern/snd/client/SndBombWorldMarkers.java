@@ -17,10 +17,11 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 
-/** Objective labels use only the recipient-specific coordinates supplied by the server. */
+/** Objective markers use only the recipient-specific coordinates supplied by the server. */
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class SndBombWorldMarkers {
     private static final float HALF_SIZE = 16, INNER_EDGE = 15.2f;
+    private static final float FLOOR_STRIPE_WIDTH = .14f;
 
     private enum Action {
         ATTACK("attack_site", SndTheme.HOSTILE), DEFEND("defend_site", SndTheme.FRIENDLY),
@@ -40,30 +41,35 @@ public final class SndBombWorldMarkers {
 
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        boolean drawFloor = event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
+        if (!drawFloor && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.options.hideGui || SndSpectatorClient.hidesHud() || SndSpectatorClient.watchingBomb()
                 || !event.getCamera().isInitialized()) return;
         var snapshot = SndBombClientInput.snapshot().orElse(null);
         if (snapshot == null || !(snapshot.phaseKey().equals("PLAYING") || snapshot.phaseKey().equals("WARMUP"))
                 || !mc.level.dimension().location().toString().equals(SndBombClientInput.value(snapshot, "mapDimension", ""))) return;
+        boolean attacking = "attack".equals(SndBombClientInput.value(snapshot, "role", ""));
+        String state = SndBombClientInput.value(snapshot, "bombState", "");
+        boolean planted = "PLANTED".equals(state);
+        String target = SndBombClientInput.value(snapshot, "bombSite", "");
+        Vec3 siteA = !planted || "A".equals(target) ? SndBombClientInput.position(snapshot, "siteA") : null;
+        Vec3 siteB = !planted || "B".equals(target) ? SndBombClientInput.position(snapshot, "siteB") : null;
+        Action action = attacking ? Action.ATTACK : Action.DEFEND;
+        if (planted) action = attacking ? Action.DEFEND : Action.DEFUSE;
+        if (drawFloor) {
+            floorOutline(event, snapshot, "siteA", siteA, action.color);
+            floorOutline(event, snapshot, "siteB", siteB, action.color);
+            mc.renderBuffers().bufferSource().endBatch(RenderType.debugQuads());
+            return;
+        }
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableDepthTest();
         RenderSystem.disableCull();
         try {
-            boolean attacking = "attack".equals(SndBombClientInput.value(snapshot, "role", ""));
-            String state = SndBombClientInput.value(snapshot, "bombState", "");
-            if ("PLANTED".equals(state)) {
-                String site = SndBombClientInput.value(snapshot, "bombSite", "");
-                if ("A".equals(site) || "B".equals(site)) {
-                    marker(event, SndBombClientInput.position(snapshot, "site" + site), 1.6, site, attacking ? Action.DEFEND : Action.DEFUSE);
-                }
-            } else {
-                Action action = attacking ? Action.ATTACK : Action.DEFEND;
-                marker(event, SndBombClientInput.position(snapshot, "siteA"), 1.6, "A", action);
-                marker(event, SndBombClientInput.position(snapshot, "siteB"), 1.6, "B", action);
-            }
+            marker(event, siteA, 1.6, "A", action);
+            marker(event, siteB, 1.6, "B", action);
             if (attacking && "GROUND".equals(state)) {
                 marker(event, SndBombClientInput.position(snapshot, "bomb"), 1, "C4", Action.PICK_UP);
             } else if (attacking && "CARRIED".equals(state) && !"true".equals(SndBombClientInput.value(snapshot, "bombCarrying", ""))) {
@@ -80,6 +86,34 @@ public final class SndBombWorldMarkers {
             RenderSystem.enableDepthTest();
             RenderSystem.disableBlend();
         }
+    }
+
+    private static void floorOutline(RenderLevelStageEvent event, ModeRuntimeStateSnapshot snapshot, String site,
+                                     Vec3 center, int color) {
+        if (center == null) return;
+        int width = SndBombClientInput.number(snapshot, site + "Width", 0);
+        int depth = SndBombClientInput.number(snapshot, site + "Depth", 0);
+        int floorY = SndBombClientInput.number(snapshot, site + "FloorY", Integer.MIN_VALUE);
+        if (width <= 0 || depth <= 0 || floorY == Integer.MIN_VALUE) return;
+
+        Vec3 camera = event.getCamera().getPosition();
+        var matrix = new Matrix4f(event.getPoseStack().last().pose())
+                .translate((float)(center.x - camera.x), (float)(floorY + .012 - camera.y), (float)(center.z - camera.z));
+        var quad = Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(RenderType.debugQuads());
+        float x = width * .5f, z = depth * .5f;
+        float innerX = x - FLOOR_STRIPE_WIDTH, innerZ = z - FLOOR_STRIPE_WIDTH;
+        floorStrip(quad, matrix, -x, -z, x, -innerZ, color);
+        floorStrip(quad, matrix, -x, innerZ, x, z, color);
+        floorStrip(quad, matrix, -x, -innerZ, -innerX, innerZ, color);
+        floorStrip(quad, matrix, innerX, -innerZ, x, innerZ, color);
+    }
+
+    private static void floorStrip(VertexConsumer quad, Matrix4f matrix, float minX, float minZ, float maxX,
+                                   float maxZ, int color) {
+        quad.vertex(matrix, minX, 0, minZ).color(color).endVertex();
+        quad.vertex(matrix, minX, 0, maxZ).color(color).endVertex();
+        quad.vertex(matrix, maxX, 0, maxZ).color(color).endVertex();
+        quad.vertex(matrix, maxX, 0, minZ).color(color).endVertex();
     }
 
     private static void marker(RenderLevelStageEvent event, Vec3 point, double offset, String title, Action action) {

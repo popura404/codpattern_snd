@@ -81,7 +81,7 @@ public final class SndKillFeedNetwork {
 
     public record Row(String killer, String victim, ItemStack weapon, boolean blunder) { }
 
-    // CodPattern 0.8.18b owns the sender-side rules and encoding. Decode its four payload fields
+    // CodPattern owns the sender-side rules and encoding. Decode its four payload fields
     // directly so a Search & Destroy notice never invokes the built-in TDM packet handler.
     private record Notice(Header header, KillFeedPacket outbound, Row inbound) {
         private void write(FriendlyByteBuf buf) {

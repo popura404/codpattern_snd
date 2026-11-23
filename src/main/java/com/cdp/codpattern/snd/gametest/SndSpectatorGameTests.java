@@ -298,7 +298,7 @@ public final class SndSpectatorGameTests {
                 level.addNewPlayer(player);
                 var data = BackpackConfigRepository.loadOrCreatePlayer(player.getUUID().toString(), ConfigPath.SERVERBACKPACK.getPath(player.server));
                 var bag = new BackpackConfig.Backpack("spectator test");
-                bag.setItem_MAP("primary", new BackpackConfig.Backpack.ItemData("minecraft:diamond", 1));
+                bag.setItem_MAP("primary", BackpackConfig.itemDataP2);
                 data.getBackpacks_MAP().put(1, bag);
                 data.setSelectedBackpack(1);
                 join(player, player == blue || player == blue2 ? "blue" : "red");
