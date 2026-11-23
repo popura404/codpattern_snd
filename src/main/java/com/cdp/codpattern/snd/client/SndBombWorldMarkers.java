@@ -4,10 +4,14 @@ import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.SndTheme;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +26,12 @@ import org.joml.Matrix4f;
 public final class SndBombWorldMarkers {
     private static final float HALF_SIZE = 16, INNER_EDGE = 15.2f;
     private static final float FLOOR_STRIPE_WIDTH = .14f;
+    // Opaque terrain state uses LEQUAL, writes depth, and culls the underside of the upward-wound strips.
+    private static final RenderType FLOOR_OUTLINE = RenderType.create("codpattern_snd_site_floor",
+            DefaultVertexFormat.POSITION_COLOR, VertexFormat.Mode.QUADS, 512, false, false,
+            RenderType.CompositeState.builder()
+                    .setShaderState(new RenderStateShard.ShaderStateShard(GameRenderer::getPositionColorShader))
+                    .createCompositeState(false));
 
     private enum Action {
         ATTACK("attack_site", SndTheme.HOSTILE), DEFEND("defend_site", SndTheme.FRIENDLY),
@@ -60,7 +70,7 @@ public final class SndBombWorldMarkers {
         if (drawFloor) {
             floorOutline(event, snapshot, "siteA", siteA, action.color);
             floorOutline(event, snapshot, "siteB", siteB, action.color);
-            mc.renderBuffers().bufferSource().endBatch(RenderType.debugQuads());
+            mc.renderBuffers().bufferSource().endBatch(FLOOR_OUTLINE);
             return;
         }
         RenderSystem.enableBlend();
@@ -99,7 +109,7 @@ public final class SndBombWorldMarkers {
         Vec3 camera = event.getCamera().getPosition();
         var matrix = new Matrix4f(event.getPoseStack().last().pose())
                 .translate((float)(center.x - camera.x), (float)(floorY + .012 - camera.y), (float)(center.z - camera.z));
-        var quad = Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(RenderType.debugQuads());
+        var quad = Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(FLOOR_OUTLINE);
         float x = width * .5f, z = depth * .5f;
         float innerX = x - FLOOR_STRIPE_WIDTH, innerZ = z - FLOOR_STRIPE_WIDTH;
         floorStrip(quad, matrix, -x, -z, x, -innerZ, color);

@@ -40,7 +40,8 @@ public final class MarkerRenderProbe {
             "attack-tracked-carrier", "own-empty", "own-carrier", "follow-empty", "follow-carrier",
             "attack-sites-swapped", "defend-sites-swapped", "attack-planted-A", "attack-planted-B",
             "defend-planted-A", "defend-planted-B", "floor-empty", "attack-floor-sites", "defend-floor-sites",
-            "attack-floor-planted-A", "defend-floor-planted-A", "attack-floor-planted-B", "defend-floor-planted-B"};
+            "attack-floor-planted-A", "defend-floor-planted-A", "attack-floor-planted-B", "defend-floor-planted-B",
+            "wall-floor-labels", "wall-floor-outline", "below-floor-labels", "below-floor-outline"};
     private static final int FLOOR_Y = 242;
     private static boolean loading, done;
     private static int scene = -1, frames, ticks;
@@ -74,6 +75,12 @@ public final class MarkerRenderProbe {
                         server.overworld().setDayTime(3000);
                         server.overworld().setWeatherParameters(100000, 0, false, false);
                         for (BlockPos block : BlockPos.betweenClosed(-2, FLOOR_Y - 1, 3, 20, FLOOR_Y - 1, 14)) {
+                            // A slot under B's far edge gives the camera underneath an unobstructed view of its back face.
+                            boolean slot = block.getZ() == 11 && block.getX() >= 1 && block.getX() < 5;
+                            server.overworld().setBlockAndUpdate(block, (slot ? Blocks.AIR : Blocks.SMOOTH_STONE).defaultBlockState());
+                        }
+                        // From the side camera this wall hides all of B and part of A.
+                        for (BlockPos block : BlockPos.betweenClosed(0, FLOOR_Y, 1, 11, FLOOR_Y + 7, 1)) {
                             server.overworld().setBlockAndUpdate(block, Blocks.SMOOTH_STONE.defaultBlockState());
                         }
                         // This block covers one section of A's far edge when viewed from above.
@@ -115,9 +122,13 @@ public final class MarkerRenderProbe {
         String name = SCENES[index];
         boolean follow = name.startsWith("follow"), overhead = follow || name.startsWith("own");
         boolean floor = name.contains("floor");
-        var camera = follow ? carrier : mc.player;
+        boolean wall = name.startsWith("wall-"), below = name.startsWith("below-");
+        var camera = follow || wall || below ? carrier : mc.player;
         if (floor) mc.options.fov().set(70);
-        look(camera, floor ? 90 : overhead ? -90 : -30);
+        if (wall) carrier.moveTo(8.5, 248, -7.5, 0, 25);
+        if (below) carrier.moveTo(3, 230, 8.5, 0, -90);
+        float pitch = wall ? 25 : below || overhead ? -90 : floor ? 90 : -30;
+        look(camera, pitch);
         mc.setCameraEntity(camera);
         Vec3 eye = camera.getEyePosition();
         Vec3 forward = camera.getViewVector(1), up = camera.getUpVector(1), right = forward.cross(up);
@@ -129,8 +140,9 @@ public final class MarkerRenderProbe {
         values.put("team", ModePlayerValue.ofString(defend != swapped ? "blue" : "red"));
         values.put("round", ModePlayerValue.ofInt(swapped ? 4 : 2));
         if (floor && !name.equals("floor-empty")) {
-            floorSite(values, "siteA", 11, 6, 7, 5);
-            floorSite(values, "siteB", 1, 5, 4, 7);
+            boolean outline = !name.endsWith("-labels");
+            if (!below) floorSite(values, "siteA", 11, 6, 7, 5, outline);
+            floorSite(values, "siteB", 1, 5, 4, 7, outline);
         } else if (!floor && !"empty".equals(name) && !overhead) {
             point(values, "siteA", eye.add(forward.scale(700)).add(right.scale(-360)).add(up.scale(225)));
             point(values, "siteB", eye.add(forward.scale(850)).add(right.scale(410)).add(up.scale(270)));
@@ -156,8 +168,10 @@ public final class MarkerRenderProbe {
         ClientModeRuntimeState.update(new ModeRuntimeStateSnapshot(ROOM, "PLAYING", 1200, List.of(), values, List.of(), index + 1));
     }
 
-    private static void floorSite(Map<String, ModePlayerValue> values, String prefix, int x, int z, int width, int depth) {
+    private static void floorSite(Map<String, ModePlayerValue> values, String prefix, int x, int z, int width, int depth,
+                                  boolean outline) {
         point(values, prefix, new Vec3(x + width / 2., FLOOR_Y - .5, z + depth / 2.));
+        if (!outline) return;
         values.put(prefix + "Width", ModePlayerValue.ofInt(width));
         values.put(prefix + "Depth", ModePlayerValue.ofInt(depth));
         values.put(prefix + "FloorY", ModePlayerValue.ofInt(FLOOR_Y));

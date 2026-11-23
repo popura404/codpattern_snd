@@ -4,10 +4,10 @@ import math
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 run = Path(sys.argv[1])
-assert (run / "capture-result.txt").read_text().startswith("Captured 26 "), "Marker scenes were not captured"
+assert (run / "capture-result.txt").read_text().startswith("Captured 30 "), "Marker scenes were not captured"
 photos = {p.stem: Image.open(p).convert("RGB") for p in (run / "screenshots").glob("*.png")}
 width, height = photos["empty"].size
 # Each site crop contains only sky around its marker, outside the round HUD.
@@ -162,5 +162,43 @@ for letter in ("A", "B"):
     for planted in ("A", "B"):
         for role, color in (("attack", "blue"), ("defend", "red")):
             floor_outline(f"{role}-floor-planted-{planted}", letter, color if letter == planted else None)
+
+
+def new_red_pixels(view):
+    image = photos[f"{view}-floor-outline"]
+    r, _, b = image.split()
+    red = ImageChops.subtract(r, b).point(lambda c: 255 if c > 38 else 0)
+    return ImageChops.multiply(red, change_mask(image, photos[f"{view}-floor-labels"], 25))
+
+
+# The side camera is at (8.5, 249.62, -7.5), facing +Z and pitched down 25°.
+def wall_projection(x, z):
+    tilt = math.radians(25)
+    dy, dz = 242 - 249.62, z + 7.5
+    depth = dz * math.cos(tilt) - dy * math.sin(tilt)
+    scale = height / (2 * math.tan(math.radians(35)) * depth)
+    return (round(width / 2 + (8.5 - x) * scale),
+            round(height / 2 - (dy * math.cos(tilt) + dz * math.sin(tilt)) * scale))
+
+
+def wall_pixels(points):
+    region = Image.new("L", wall.size)
+    ImageDraw.Draw(region).polygon([wall_projection(x, z) for x, z in points], fill=255)
+    return ImageChops.multiply(wall, region).histogram()[255]
+
+
+wall = new_red_pixels("wall")
+# Rays to B intersect the wall. A's shadow ends along the ray through its corner (x=12, z=1).
+blocked_b = wall_pixels([(0.8, 4.8), (5.2, 4.8), (5.2, 12.2), (0.8, 12.2)])
+blocked_a = wall_pixels([(10.8, 5.8), (13.7, 5.8), (15.8, 11.2), (10.8, 11.2)])
+exposed_a = wall_pixels([(16.7, 5.8), (18.2, 5.8), (18.2, 11.2), (16.7, 11.2)])
+assert blocked_b < 12 and blocked_a < 12, ("floor border visible through wall", blocked_b, blocked_a)
+assert exposed_a > max(30, 90 * (height / 720) ** 2), ("exposed A border missing", exposed_a)
+
+# B is centered above this camera. Its far edge has no floor directly underneath it.
+underside = new_red_pixels("below").crop((width // 3, height // 5, width * 2 // 3, height * 4 // 5))
+assert underside.histogram()[255] < 12, ("back face visible through the floor slot", underside.histogram()[255])
+counts.update({"wallBlockedB": blocked_b, "wallBlockedA": blocked_a, "wallExposedA": exposed_a,
+               "belowFloor": underside.histogram()[255]})
 print(json.dumps({"viewport": [width, height], "markerSizes": dimensions,
                   "plateTransmission": transmitted, "changedPixels": counts}, indent=2))
