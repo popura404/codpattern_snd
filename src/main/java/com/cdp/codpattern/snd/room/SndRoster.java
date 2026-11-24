@@ -22,7 +22,7 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
         RoomRosterSyncCoordinator.Publisher<ServerPlayer> {
     private final SndMap map;
     private final RoomRosterSyncCoordinator<ServerPlayer> sync;
-    private Map<String, List<PlayerInfo>> finalRoster;
+    private Map<String, List<PlayerInfo>> resultRoster;
 
     SndRoster(SndMap map) {
         this.map = map;
@@ -31,11 +31,9 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
     }
 
     void sync() {
-        if (map.rounds.ended() && finalRoster == null) {
-            finalRoster = map.rounds.stats.finalRoster(liveRoster());
-            sync.broadcastFullSnapshot();
-        } else if (!map.rounds.ended() && finalRoster != null) {
-            finalRoster = null;
+        boolean showingResult = map.rounds.showingResult();
+        if (showingResult != (resultRoster != null)) {
+            resultRoster = showingResult ? map.rounds.stats.resultRoster(liveRoster()) : null;
             sync.broadcastFullSnapshot();
         } else {
             sync.synchronize(true);
@@ -49,7 +47,11 @@ final class SndRoster implements ModeRosterPort, RoomRosterSyncCoordinator.Sourc
 
     @Override
     public Map<String, List<PlayerInfo>> rosterSnapshot() {
-        return finalRoster == null ? liveRoster() : finalRoster;
+        return resultRoster == null ? liveRoster() : resultRoster;
+    }
+
+    @Override public Map<String, List<PlayerInfo>> previewRosterSnapshot() {
+        return map.rounds.ended() ? rosterSnapshot() : liveRoster();
     }
 
     private Map<String, List<PlayerInfo>> liveRoster() {

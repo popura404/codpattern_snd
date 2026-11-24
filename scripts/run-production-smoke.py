@@ -17,7 +17,7 @@ parser = argparse.ArgumentParser(description="Run the pinned S&D release in the 
 parser.add_argument("run_id", help="Unique run directory suffix. Existing runs are never overwritten.")
 parser.add_argument("expected_sha256", help="SHA-256 of the final release JAR.")
 parser.add_argument("--addon", type=Path, help="S&D release JAR, defaults to build/libs for --addon-version.")
-parser.add_argument("--addon-version", default="0.7.10b", help="Expected S&D version in the release metadata")
+parser.add_argument("--addon-version", default="0.7.11b", help="Expected S&D version in the release metadata")
 parser.add_argument("--codpattern-jar", type=Path, help="CodPattern release JAR matching the exact dependency declared by S&D.")
 parser.add_argument("--with-zombies", type=Path, nargs="?",
                     const=project.parent / "zombies-addon/build/libs/codpattern-zombies-0.2.7b.jar",
@@ -41,7 +41,7 @@ def sha256(path):
 
 assert sha256(addon) == expected, "Release jar mismatch"
 sources = project / "src/main/java/com/cdp/codpattern/snd/gametest"
-release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18}
+release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18, "0.7.11b": 18}
 source_test_count = sum(len(re.findall(r"@GameTest\s*\(", source.read_text(encoding="utf-8")))
                         for source in sources.glob("*GameTests.java"))
 test_count = args.expected_tests if args.expected_tests is not None else release_test_counts.get(args.addon_version, source_test_count)
@@ -150,7 +150,9 @@ with zipfile.ZipFile(addon) as jar:
             strings = json.loads(jar.read(f"assets/codpattern_snd/lang/{locale}.json"))
             if release >= (0, 6, 5) and locale == "zh_cn":
                 assert strings["mode.codpattern_snd.name"] == "搜索与摧毁", "Unexpected Chinese mode name"
-            for key in ("round_victory", "round_defeat", "switch_sides", "next_round_in"):
+            result_keys = ("round_victory", "round_defeat", "switch_sides")
+            result_keys += ("ratio",) if release >= (0, 7, 11) else ("next_round_in",)
+            for key in result_keys:
                 assert strings[f"hud.codpattern_snd.{key}"], f"Missing {locale} round result text: {key}"
     if release >= (0, 6, 1):
         assert "com/cdp/codpattern/snd/hud/SndSurvivorHud.class" in names

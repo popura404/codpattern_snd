@@ -27,7 +27,7 @@ if options.is_file():
 rules = world / "serverconfig/codpattern_snd-server.toml"
 rules.parent.mkdir(parents=True, exist_ok=True)
 values = {"firstWarmupSeconds": 1, "warmupSeconds": 1, "actionSeconds": 120,
-          "roundResultSeconds": 3, "matchResultSeconds": 5, "roundsToWin": 6,
+          "roundsToWin": 6,
           "plantSeconds": 5, "defuseSeconds": 5, "fuseSeconds": 20}
 rules.write_text("[match]\n" + "".join(f"{key} = {value}\n" for key, value in values.items()), encoding="utf-8")
 (target / "fixture.json").write_text(json.dumps({"worldSource": str(source), "rules": values,

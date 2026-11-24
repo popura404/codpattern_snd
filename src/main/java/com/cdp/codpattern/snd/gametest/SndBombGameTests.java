@@ -76,7 +76,7 @@ import java.util.function.BooleanSupplier;
 public final class SndBombGameTests {
     private SndBombGameTests() { }
 
-    @GameTest(template = "empty", batch = "snd_bomb_spectator", timeoutTicks = 950)
+    @GameTest(template = "empty", batch = "snd_bomb_spectator", timeoutTicks = 1050)
     public static void eliminatedAttackersWatchThePlantedBombUntilResolution(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 40, 1, 1, 15);
         var s = new Script(f);
@@ -853,7 +853,7 @@ public final class SndBombGameTests {
             f.helper.onEachTick(() -> {
                 if (f.closed) return;
                 try {
-                    f.check(f.helper.getTick() < 950, "Bomb test exceeded its tick budget at step " + index);
+                    f.check(f.helper.getTick() < 1050, "Bomb test exceeded its tick budget at step " + index);
                     if (f.now() % 4 == 0) List.copyOf(f.holding).forEach(p -> f.send(p, SndBomb.Input.HOLD));
                     while (index < steps.size() && steps.get(index).tick()) index++;
                     if (index == steps.size()) { f.cleanup(); f.helper.succeed(); }
@@ -927,7 +927,7 @@ public final class SndBombGameTests {
             }
             BackpackConfigRepository.save();
             settings = Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", action, "PLANT", plant, "DEFUSE", defuse,
-                    "FUSE", fuse, "ROUND_RESULT", 1, "MATCH_RESULT", 1, "WINS", 6);
+                    "FUSE", fuse, "WINS", 6);
             for (var player : players) join(player, player == blue || player == blue2 ? "blue" : "red");
             check(map.deployment().problems(map).isEmpty(), "Bomb fixture must be playable");
         }

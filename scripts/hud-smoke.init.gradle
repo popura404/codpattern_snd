@@ -24,7 +24,9 @@ gradle.beforeProject { p ->
         run.property 'snd.hud.bombSpectator', p.hasProperty('hudSmokeBombSpectator').toString()
         run.property 'snd.hud.opening', p.hasProperty('hudSmokeOpening').toString()
         run.property 'snd.hud.combat', combat.toString()
-        run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280', '--height', (smallGunCard || stockGun) ? '480' : '720'
+        run.property 'snd.hud.smallResult', p.hasProperty('hudSmokeSmallResult').toString()
+        run.args '--width', stockGun ? '640' : smallGunCard ? '854' : '1280',
+                '--height', (smallGunCard || stockGun) ? '480' : '720'
         run.mods.maybeCreate('codpattern_snd').source(smoke)
         def lrJar = p.file(p.findProperty('hudLrJar') ?:
                 '../codPattern/libs-extracted/lr-tactical-0.3.0_mapped_parchment_2023.09.03-1.20.1.jar')

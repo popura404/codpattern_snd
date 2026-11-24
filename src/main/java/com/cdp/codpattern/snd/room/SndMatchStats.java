@@ -38,7 +38,7 @@ final class SndMatchStats {
         bestStreak.merge(killerId, consecutiveKills, Math::max);
     }
 
-    Map<String, List<PlayerInfo>> finalRoster(Map<String, List<PlayerInfo>> liveRoster) {
+    Map<String, List<PlayerInfo>> resultRoster(Map<String, List<PlayerInfo>> liveRoster) {
         Map<UUID, PlayerInfo> live = new HashMap<>();
         liveRoster.values().forEach(team -> team.forEach(row -> live.put(row.uuid(), row)));
         Map<String, List<PlayerInfo>> teams = Map.of("red", new ArrayList<>(), "blue", new ArrayList<>());

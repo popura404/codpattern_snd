@@ -88,7 +88,7 @@ public final class SndHudProbe {
     private static final boolean BOMB_SPECTATOR = Boolean.getBoolean("snd.hud.bombSpectator");
     private static final boolean OPENING = Boolean.getBoolean("snd.hud.opening");
     private static final boolean COMBAT = Boolean.getBoolean("snd.hud.combat");
-    private static final SmokeStartVote startVote = new SmokeStartVote();
+    private static final SmokeStartVote startVote = new SmokeStartVote(FINAL_RESULT && Boolean.getBoolean("snd.hud.smallResult"));
     private static final OpeningClientProbe opening = new OpeningClientProbe();
     private static final FinalResultClientProbe finalResult = new FinalResultClientProbe();
     private static final Map<String, Object> evidence = new LinkedHashMap<>();
@@ -205,6 +205,10 @@ public final class SndHudProbe {
                 case START_VOTE -> {
                     if (startVote.poll(mc, room(), peers, true, name -> capture(mc, name))) {
                         evidence.put("voteParticipants", peers.size() + 1);
+                        if (FINAL_RESULT && Boolean.getBoolean("snd.hud.smallResult")) {
+                            // The compact room list hides its action buttons. Resize after the real lobby vote.
+                            org.lwjgl.glfw.GLFW.glfwSetWindowSize(mc.getWindow().getWindow(), 640, 480);
+                        }
                         next(COMBAT ? Phase.COMBAT_CHECK : OPENING ? Phase.OPENING_FLOW : FINAL_RESULT ? Phase.FINAL_RESULT
                                 : BOMB_SPECTATOR ? Phase.BOMB_SPECTATOR : ROUND_SUMMARY ? Phase.SUMMARY_PLAY : Phase.KIT);
                     }
@@ -462,7 +466,7 @@ public final class SndHudProbe {
                 case SUMMARY_RESULT -> {
                     // Capture from completed frames below. The referee alone ends the result and starts the next round.
                     if (!value("round").equals(Integer.toString(summaryRound + 1))) return;
-                    check(summarySeconds.equals(List.of(3, 2, 1)), "Unexpected result countdown in round "
+                    check(summarySeconds.equals(List.of(6, 5, 4, 3, 2, 1)), "Unexpected result countdown in round "
                             + summaryRound + ": " + summarySeconds);
                     var tones = List.copyOf(deathTones);
                     var pitches = tones.stream().map(StartedTone::pitch).toList();
@@ -701,7 +705,17 @@ public final class SndHudProbe {
         var mate = peer(local, "HudTeammate");
         var enemyA = peer(local, "HudEnemyA");
         var enemyB = peer(local, "HudEnemyB");
-        for (var p : List.of(local, mate, enemyA, enemyB)) {
+        var participants = new ArrayList<>(List.of(local, mate, enemyA, enemyB));
+        var opponents = new HashSet<>(List.of(enemyA, enemyB));
+        if (FINAL_RESULT) {
+            for (int slot = 3; slot <= SndMap.TEAM_LIMIT; slot++) {
+                participants.add(peer(local, "FriendlyPlayer%02d".formatted(slot)));
+                var opponent = peer(local, "OpponentPlayer%02d".formatted(slot));
+                participants.add(opponent);
+                opponents.add(opponent);
+            }
+        }
+        for (var p : participants) {
             var data = BackpackConfigRepository.loadOrCreatePlayer(p.getUUID().toString(), ConfigPath.SERVERBACKPACK.getPath(server));
             var kit = new BackpackConfig.Backpack("HUD smoke");
             kit.setItem_MAP("primary", p == mate || (COMBAT && p == enemyA) ? BackpackConfig.itemDataP3 : BackpackConfig.itemDataP2);
@@ -715,11 +729,11 @@ public final class SndHudProbe {
                 data.getBackpacks_MAP().put(2, second);
             }
             data.setSelectedBackpack(1);
-            check(ModeRoomInteractionService.joinRoom(p, ROOM, p == enemyA || p == enemyB ? ENEMY_TEAM : OWN_TEAM).success(), "Join failed");
+            check(ModeRoomInteractionService.joinRoom(p, ROOM, opponents.contains(p) ? ENEMY_TEAM : OWN_TEAM).success(), "Join failed");
             if (p != local) check(room().roomHandle().readyPort().orElseThrow().setPlayerReady(p, true), "Ready failed");
         }
         BackpackConfigRepository.save();
-        evidence.put("participants", "One actual Minecraft client and three synthetic server players, two per side");
+        evidence.put("participants", Map.of("actualClient", 1, "syntheticPlayers", peers.size(), "perSide", participants.size() / 2));
         evidence.put("equipmentSource", "Normal round backpack distribution, LR Tactical 0.3.0, owner slot synchronization");
     }
 
@@ -869,27 +883,11 @@ public final class SndHudProbe {
         if (animationComplete) evidence.put("animation", Map.of("frames", animationFrames, "elapsedMs", elapsed));
     }
     static void recordSummaryScene(Minecraft mc, String name, boolean visible) throws Exception {
-        recordSummaryScene(mc, name, visible, null);
-    }
-
-    static void recordSummaryScene(Minecraft mc, String name, boolean visible, Integer expectedAccent) throws Exception {
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             Path path = resultPath().getParent().resolve("screenshots/snd-hud-" + name + ".png");
             Files.createDirectories(path.getParent());
             image.writeToFile(path);
             int width = image.getWidth(), height = image.getHeight(), samples = 0, lit = 0;
-            if (expectedAccent != null) {
-                // The captured frame may still be fading when the server snapshot crosses the page midpoint.
-                boolean found = false;
-                for (int y = 0; y < height / 8; y++) {
-                    if (nearAccent(image.getPixelRGBA(width / 6, y), expectedAccent)
-                            && nearAccent(image.getPixelRGBA(width * 5 / 6, y), expectedAccent)) {
-                        found = true;
-                        break;
-                    }
-                }
-                check(found, "Missing viewer-relative winner color on " + name);
-            }
             var colors = new HashSet<Integer>();
             // Sample the world above and below the result card, away from the killer label and the outer trim.
             for (int y = height / 5; y < 9 * height / 10; y += 4) {
@@ -905,11 +903,6 @@ public final class SndHudProbe {
             check(visible ? lit > samples / 3 && colors.size() > 8 : lit == 0,
                     "Unexpected world pixels at " + name + ": " + lit + "/" + samples + ", colors=" + colors.size());
         }
-    }
-    private static boolean nearAccent(int abgr, int argb) {
-        return Math.abs((abgr & 255) - ((argb >>> 16) & 255)) <= 30
-                && Math.abs(((abgr >>> 8) & 255) - ((argb >>> 8) & 255)) <= 30
-                && Math.abs(((abgr >>> 16) & 255) - (argb & 255)) <= 30;
     }
     private static void capture(Minecraft mc, String label) {
         Screenshot.grab(resultPath().getParent().toFile(), "snd-hud-" + label + ".png", mc.getMainRenderTarget(), msg ->

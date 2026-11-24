@@ -128,7 +128,7 @@ public final class SndLifecycleGameTests {
         return before - victim.getHealth();
     }
 
-    @GameTest(template = "empty", batch = "snd_combat_regen", timeoutTicks = 750)
+    @GameTest(template = "empty", batch = "snd_combat_regen", timeoutTicks = 850)
     public static void combatRegenFollowsDamageAndRoundLives(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         var server = helper.getLevel().getServer();
@@ -140,7 +140,7 @@ public final class SndLifecycleGameTests {
             helper.onEachTick(() -> {
                 if (run.closed) return;
                 try {
-                    helper.assertTrue(helper.getTick() < 740, "Combat regeneration test stalled in " + run.phase());
+                    helper.assertTrue(helper.getTick() < 840, "Combat regeneration test stalled in " + run.phase());
                     if (check.tick()) {
                         run.cleanup();
                         server.setPvpAllowed(originalPvp);
@@ -342,7 +342,7 @@ public final class SndLifecycleGameTests {
     }
 
     // The separate batch avoids another test's deliberate global map-data reload.
-    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 1820)
+    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 2410)
     public static void sixWinsSwapSidesAndRestoreBeforeReopening(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         try {
@@ -737,7 +737,7 @@ public final class SndLifecycleGameTests {
             join(blue, "blue");
             join(late, "blue");
             players.forEach(p -> ready(p, true));
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ROUND_RESULT", 1),
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1),
                     () -> SndTestRules.unanimousStart(map, players));
         }
 
@@ -777,14 +777,14 @@ public final class SndLifecycleGameTests {
 
         /** Apply supported server settings only while taking a match snapshot, then restore them. */
         void fastStart() {
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2,
-                    "ROUND_RESULT", 3, "MATCH_RESULT", 1, "WINS", 6), () -> SndTestRules.unanimousStart(map, players));
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2, "WINS", 6),
+                    () -> SndTestRules.unanimousStart(map, players));
         }
 
         void tick() {
             if (closed) return;
             try {
-                helper.assertTrue(helper.getTick() < 1810, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
+                helper.assertTrue(helper.getTick() < 2400, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
                 switch (stage) {
                     case 0 -> playSixWins();
                     case 1 -> waitForNormalRecovery();
@@ -876,6 +876,7 @@ public final class SndLifecycleGameTests {
                         "The elimination result or score appeared during the two-second delay");
             }
             if ((phase.equals("ROUND_END") && resultRound != round) || phase.equals("ENDED")) {
+                verifyResultRoster(round);
                 long elapsed = helper.getTick() - eliminationTick;
                 helper.assertTrue(elapsed >= 40 && elapsed <= 41, "Round result shown after " + elapsed + " ticks");
                 for (var viewer : List.of(red, blue)) {
@@ -895,7 +896,8 @@ public final class SndLifecycleGameTests {
                         "Only the third summary should announce a side switch in this six-win match");
                 int ticksLeft = snapshot(red).remainingTimeTicks();
                 if (resultRound != round) {
-                    helper.assertTrue(ticksLeft >= 59 && ticksLeft <= 60, "Summary must open with three seconds left");
+                    helper.assertTrue(integer("roundResultTicks") == 120 && ticksLeft >= 119 && ticksLeft <= 120,
+                            "Ordinary round results must last six seconds");
                     resultRound = round;
                     resultDeadline = helper.getTick() + ticksLeft;
                 }
@@ -909,8 +911,10 @@ public final class SndLifecycleGameTests {
                         "Six wins must finish the match");
                 helper.assertTrue(resultRound == 5 && text("switchSidesNextRound").equals("false"),
                         "A decisive sixth round must show the final result with no next-round notice");
-                helper.assertTrue(integer("matchResultTicks") == 20, "The final pages must respect this match's one-second rule");
-                verifyFinalRoster();
+                int remaining = snapshot(red).remainingTimeTicks();
+                helper.assertTrue(integer("matchResultTicks") == 250 && remaining >= 249 && remaining <= 250,
+                        "The final result must use the full 12.5-second TDM timeline");
+                resultDeadline = helper.getTick() + remaining;
                 helper.assertTrue(redPackets.stream().filter(ClientboundSetTitleTextPacket.class::isInstance).count() == 1,
                         "Six rounds of one match must send the opening title only once");
                 endedObserved = true;
@@ -920,6 +924,8 @@ public final class SndLifecycleGameTests {
 
         void waitForNormalRecovery() {
             if (!phase().equals("WAITING")) return;
+            long elapsed = helper.getTick() - resultDeadline;
+            helper.assertTrue(elapsed >= 0 && elapsed <= 1, "The lobby must reopen when the final result expires");
             helper.assertTrue(endedObserved && integer("round") == 0 && integer("redScore") == 0, "Normal completion must reset state");
             helper.assertTrue(map.deletionMembers().size() == 2, "Normal end retains both remaining room members");
             assertRecovered(red, true);
@@ -992,14 +998,14 @@ public final class SndLifecycleGameTests {
             helper.succeed();
         }
 
-        void verifyFinalRoster() {
+        void verifyResultRoster(int round) {
             int packets = redPackets.size();
             map.roomHandle().rosterPort().orElseThrow().requestRosterResync(red);
-            helper.assertTrue(redPackets.size() == packets + 1, "Expected a full final roster on resync");
+            helper.assertTrue(redPackets.size() == packets + 1, "Expected a full result roster on resync");
             var data = ((ClientboundCustomPayloadPacket) redPackets.get(packets)).getData();
             try {
                 data.readVarInt(); // Forge discriminator
-                helper.assertTrue(data.readUtf().equals(map.roomId().encode()), "Wrong final roster room");
+                helper.assertTrue(data.readUtf().equals(map.roomId().encode()), "Wrong result roster room");
                 data.readInt(); // roster version
                 int teams = data.readInt();
                 Map<UUID, PlayerInfo> rows = new HashMap<>();
@@ -1007,16 +1013,22 @@ public final class SndLifecycleGameTests {
                     String team = data.readUtf();
                     for (int remaining = data.readInt(); remaining > 0; remaining--) {
                         var row = PlayerInfo.read(data);
-                        helper.assertTrue(team.equals(row.uuid().equals(red.getUUID()) ? "red" : "blue"), "Wrong final team");
+                        helper.assertTrue(team.equals(row.uuid().equals(red.getUUID()) ? "red" : "blue"), "Wrong result team");
                         rows.put(row.uuid(), row);
                     }
                 }
-                helper.assertTrue(rows.size() == 3 && rows.containsKey(late.getUUID()), "Missing a departed combatant");
+                helper.assertTrue(rows.size() == (round == 1 ? 2 : 3) && rows.containsKey(red.getUUID())
+                                && rows.containsKey(blue.getUUID()) && rows.containsKey(late.getUUID()) == (round > 1),
+                        "Results must include everyone issued a life so far, even after departure, in round " + round);
                 var winner = rows.get(red.getUUID());
-                helper.assertTrue(winner.kills() == 10 && winner.deaths() == 0 && winner.maxKillStreak() == 10,
-                        "Expected ten enemy eliminations across six rounds, got " + winner);
-                helper.assertTrue(rows.get(blue.getUUID()).deaths() == 6 && rows.get(late.getUUID()).deaths() == 5,
-                        "Duplicate, environmental or rejoined/departed player deaths were miscounted: " + rows);
+                int creditedKills = round + Math.max(0, round - 2); // The second round's second death is environmental.
+                helper.assertTrue(winner.kills() == creditedKills && winner.deaths() == 0
+                                && winner.maxKillStreak() == creditedKills && winner.isAlive(),
+                        "Incorrect cumulative winner stats in round " + round + ": " + winner);
+                var opponent = rows.get(blue.getUUID());
+                helper.assertTrue(opponent.deaths() == round && !opponent.isAlive()
+                                && (round == 1 || rows.get(late.getUUID()).deaths() == round - 1),
+                        "Eliminated, environmental or rejoined/departed player deaths were miscounted: " + rows);
             } finally { data.release(); }
         }
 

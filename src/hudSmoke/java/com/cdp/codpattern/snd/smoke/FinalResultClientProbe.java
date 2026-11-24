@@ -3,12 +3,10 @@ package com.cdp.codpattern.snd.smoke;
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.client.ClientMatchState;
-import com.cdp.codpattern.fpsmatch.room.PlayerInfo;
-import com.cdp.codpattern.snd.SndTheme;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
-import com.cdp.codpattern.snd.hud.SndMatchResultHud;
 import com.cdp.codpattern.snd.room.SndMap;
+import com.cdp.codpattern.snd.storage.SndDeployment;
 import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
@@ -20,17 +18,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** A normal vote and three real rounds. Red wins 2:1; the blue viewer enters the final from a black death frame. */
+/** Full-team standings from a real vote and three real rounds, including a blue viewer's final death blackout. */
 final class FinalResultClientProbe {
-    private static final List<String> PAGES = List.of("outcome", "mvp-svp", "standings");
-    private int playedRound, capturedPages;
+    private record Sample(String name, int tick) {}
+    private static final List<Sample> ROUND = List.of(new Sample("first", 0), new Sample("entering", 4),
+            new Sample("half-second", 10), new Sample("one-second", 20), new Sample("stable", 40), new Sample("last", 113));
+    private static final List<Sample> MATCH = List.of(new Sample("first", 0), new Sample("entering", 4),
+            new Sample("before-outcome", 8), new Sample("half-second", 10), new Sample("after-outcome", 15),
+            new Sample("one-second", 20), new Sample("before-standings", 125), new Sample("switch-to-standings", 130),
+            new Sample("after-standings", 135), new Sample("stable", 187), new Sample("last", 243));
+    private List<Sample> stages = List.of();
+    private int playedRound, sampledRound, capturedStages;
+    private float firstFrameTick;
     private int lobbyFrameAfterTick;
     private boolean waitingForBlackout, sawWaitingFrame, recoveryChecked;
 
     boolean tick(Minecraft mc, SndMap room, List<ServerPlayer> peers, Map<String, Object> evidence) {
         var state = SndBombClientInput.snapshot().orElse(null);
         if (state == null) return false;
-        if (state.phaseKey().equals("WAITING") && capturedPages == PAGES.size() && !recoveryChecked) {
+        if (state.phaseKey().equals("WAITING") && sampledRound == 3 && capturedStages == stages.size() && !recoveryChecked) {
             recoveryChecked = true;
             lobbyFrameAfterTick = mc.player.tickCount + 12;
             SndHudProbe.server(mc, () -> {
@@ -52,6 +58,8 @@ final class FinalResultClientProbe {
         if (!state.phaseKey().equals("PLAYING")) return false;
         int round = SndBombClientInput.number(state, "round", 0);
         if (round <= playedRound) return false;
+        if (playedRound > 0) require(sampledRound == playedRound && capturedStages == stages.size(),
+                "Missed result frames for round " + playedRound);
         require(round == playedRound + 1 && round <= 3 && SndBombClientInput.number(state, "roundsToWin", 0) == 2,
                 "Final result fixture requires first to two wins");
         int red = SndBombClientInput.number(state, "redScore", -1);
@@ -64,14 +72,17 @@ final class FinalResultClientProbe {
         boolean delayTeammate = waitingForBlackout;
         SndHudProbe.server(mc, () -> {
             var local = mc.getSingleplayerServer().getPlayerList().getPlayer(mc.player.getUUID());
-            // The deployed fixture has one spawn per team. Face the arena with four distinct standing positions.
+            // The deployed fixture has one spawn per team. Keep other players away from the local camera.
             stand(room, local, 8, 6, 0);
             positionPeers(room, peers);
             local.lookAt(EntityAnchorArgument.Anchor.EYES, new Vec3(8.5, 80.5, 10.5));
-            List<ServerPlayer> losers = localWinsRound ? peers.subList(1, 3) : List.of(local, peers.get(0));
+            String losingTeam = round == 1 ? "red" : "blue";
             ServerPlayer killer = localWinsRound ? local : peers.get(1);
-            SndHudProbe.eliminate(losers.get(0), killer);
-            if (!delayTeammate) SndHudProbe.eliminate(losers.get(1), killer);
+            if (!localWinsRound) SndHudProbe.eliminate(local, killer);
+            for (var peer : peers) {
+                if (room.getMapTeams().getTeamByPlayer(peer).orElseThrow().name.equals(losingTeam)
+                        && !(delayTeammate && peer == peers.get(0))) SndHudProbe.eliminate(peer, killer);
+            }
         });
         return false;
     }
@@ -80,6 +91,17 @@ final class FinalResultClientProbe {
         stand(room, peers.get(0), 10, 6, 35);
         stand(room, peers.get(1), 6, 10, -140);
         stand(room, peers.get(2), 9, 10, 160);
+        int next = 3;
+        for (var pos : BlockPos.betweenClosed(5, 80, 7, 11, 80, 11)) {
+            if (next == peers.size()) break;
+            if (pos.equals(peers.get(1).blockPosition()) || pos.equals(peers.get(2).blockPosition())) continue;
+            var player = peers.get(next);
+            var spot = new SpawnPointData(player.serverLevel().dimension(), pos.immutable(), 180, 0);
+            if (!SndDeployment.safeGround(player.serverLevel(), spot) || !room.teleportToPoint(player, spot)) continue;
+            player.setDeltaMovement(Vec3.ZERO);
+            next++;
+        }
+        require(next == peers.size(), "Insufficient safe fixture positions for the full teams");
     }
 
     private static void stand(SndMap room, ServerPlayer player, int x, int z, float yaw) {
@@ -99,32 +121,10 @@ final class FinalResultClientProbe {
             SndHudProbe.recordSummaryScene(mc, "final-before-defeat-black", false);
             waitingForBlackout = false;
             SndHudProbe.server(mc, () -> SndHudProbe.eliminate(peers.get(0), peers.get(1)));
-        } else if (state.phaseKey().equals("ENDED")) {
-            int page = SndMatchResultHud.pageIndex(state, mc.getFrameTime());
-            int duration = SndBombClientInput.number(state, "matchResultTicks", 0);
-            require(duration > 0, "Missing final presentation duration");
-            // Sample around the middle of each page, after its fade-in.
-            if (page != capturedPages || 6L * (duration - state.remainingTimeTicks()) < (2L * page + 1) * duration) return;
-            require(SndBombClientInput.value(state, "roundWinner", "").equals("red")
-                            && SndBombClientInput.number(state, "redScore", -1) == 2
-                            && SndBombClientInput.number(state, "blueScore", -1) == 1,
-                    "Expected red to win 2:1");
-            if (page == 0) {
-                boolean won = SndBombClientInput.value(state, "team", "").equals("red");
-                require(duration == (won ? 300 : 100), "Unexpected finish duration in the two fixture profiles: " + duration);
-                evidence.put("matchResultTicks", duration);
-                evidence.put("finalScore", Map.of("red", 2, "blue", 1));
-                evidence.put("viewerResult", won ? "victory" : "defeat");
-                evidence.put("finalRoundReason", SndHudProbe.checkResultReason(state, "defenders_eliminated"));
-            }
-            if (page == 1) checkStandings(mc, peers, state, evidence);
-            evidence.put(PAGES.get(page) + "RemainingTicks", state.remainingTimeTicks());
-            int expectedAccent = "red".equals(SndBombClientInput.value(state, "team", ""))
-                    ? SndTheme.FRIENDLY : SndTheme.HOSTILE;
-            SndHudProbe.recordSummaryScene(mc, "final-" + PAGES.get(page), true, expectedAccent);
-            capturedPages++;
+        } else if (state.phaseKey().equals("ROUND_END") || state.phaseKey().equals("ENDED")) {
+            captureResult(mc, peers, evidence, state);
         } else if (state.phaseKey().equals("WAITING") && playedRound == 3 && !sawWaitingFrame) {
-            require(capturedPages == PAGES.size(), "Missing final result pages: observed " + capturedPages);
+            require(sampledRound == 3 && capturedStages == stages.size(), "Missing final result frames");
             if (!recoveryChecked || mc.player.tickCount < lobbyFrameAfterTick
                     || mc.getCameraEntity() != mc.player || SndSpectatorClient.controlled()) return;
             SndHudProbe.recordSummaryScene(mc, "final-returned-to-lobby", true);
@@ -132,8 +132,49 @@ final class FinalResultClientProbe {
         }
     }
 
+    private void captureResult(Minecraft mc, List<ServerPlayer> peers, Map<String, Object> evidence,
+                               ModeRuntimeStateSnapshot state) throws Exception {
+        boolean finalResult = state.phaseKey().equals("ENDED");
+        int round = SndBombClientInput.number(state, "round", 0);
+        String name = finalResult ? "final" : "round-" + round;
+        int duration = SndBombClientInput.number(state, finalResult ? "matchResultTicks" : "roundResultTicks", 0);
+        float now = mc.player.tickCount + mc.getFrameTime();
+        if (round != sampledRound) {
+            require(round == playedRound && finalResult == (round == 3), "Unexpected result phase or round");
+            require(duration == (finalResult ? 250 : 120), "Wrong result duration for " + name + ": " + duration);
+            stages = finalResult ? MATCH : ROUND;
+            sampledRound = round;
+            firstFrameTick = now;
+            capturedStages = 0;
+        }
+        if (capturedStages == stages.size()) return;
+        float elapsed = now - firstFrameTick;
+        var sample = stages.get(capturedStages);
+        if (elapsed < sample.tick() && (!sample.name().equals("last") || state.remainingTimeTicks() > 6)) return;
+        if (sample.name().equals("stable")) {
+            if (Boolean.getBoolean("snd.hud.smallResult"))
+                require(mc.getWindow().getGuiScaledWidth() == 320 && mc.getWindow().getGuiScaledHeight() == 240,
+                        "Small result fixture did not reach GUI 320 x 240");
+            int redScore = round - 1, blueScore = 1;
+            String winner = round == 1 ? "blue" : "red";
+            require(SndBombClientInput.value(state, "roundWinner", "").equals(winner)
+                            && SndBombClientInput.number(state, "redScore", -1) == redScore
+                            && SndBombClientInput.number(state, "blueScore", -1) == blueScore, "Incorrect result score");
+            String reason = SndHudProbe.checkResultReason(state, redScore == 0 ? "attackers_eliminated" : "defenders_eliminated");
+            evidence.put(name + "Result", Map.of("reason", reason, "red", redScore, "blue", blueScore, "winner", winner,
+                    "viewerTeam", SndBombClientInput.value(state, "team", ""), "durationTicks", duration,
+                    "guiWidth", mc.getWindow().getGuiScaledWidth(), "guiHeight", mc.getWindow().getGuiScaledHeight()));
+            checkStandings(mc, peers, state, evidence, name, redScore, blueScore);
+        }
+        String label = name + "-" + sample.name();
+        SndHudProbe.recordSummaryScene(mc, label, true);
+        evidence.put(label + "ElapsedTicks", elapsed);
+        evidence.put(label + "SnapshotRemainingTicks", state.remainingTimeTicks());
+        capturedStages++;
+    }
+
     private void checkStandings(Minecraft mc, List<ServerPlayer> peers, ModeRuntimeStateSnapshot state,
-                                Map<String, Object> evidence) {
+                                Map<String, Object> evidence, String scene, int redScore, int blueScore) {
         boolean redViewer = SndBombClientInput.value(state, "team", "").equals("red");
         String local = mc.player.getGameProfile().getName();
         var roster = ClientMatchState.teamPlayersSnapshot();
@@ -142,18 +183,18 @@ final class FinalResultClientProbe {
             boolean red = team.equals("red");
             boolean own = red == redViewer;
             String leader = own ? local : peers.get(1).getGameProfile().getName();
-            String teammate = peers.get(own ? 0 : 2).getGameProfile().getName();
             var rows = roster.getOrDefault(team, List.of());
-            require(rows.size() == 2, "Missing players in final standings for " + team);
-            PlayerInfo first = rows.get(0), second = rows.get(1);
-            require(first.name().equals(leader) && first.kills() == (red ? 4 : 2) && first.deaths() == (red ? 1 : 2)
-                            && second.name().equals(teammate) && second.kills() == 0 && second.deaths() == first.deaths(),
-                    "Unexpected final standings for " + team + ": " + rows);
+            require(rows.size() == SndMap.TEAM_LIMIT && rows.stream().map(p -> p.uuid()).distinct().count() == rows.size(),
+                    "Missing players in " + scene + " standings for " + team);
+            for (var row : rows) {
+                int kills = row.name().equals(leader) ? SndMap.TEAM_LIMIT * (red ? redScore : blueScore) : 0;
+                require(row.kills() == kills && row.deaths() == (red ? blueScore : redScore),
+                        "Incorrect cumulative stats on " + scene + " for " + row);
+            }
             scores.put(team, rows.stream().map(p -> Map.of("name", p.name(), "kills", p.kills(), "deaths", p.deaths(),
                     "maxKillStreak", p.maxKillStreak())).toList());
-            evidence.put(red ? "expectedMvp" : "expectedSvp", leader);
         }
-        evidence.put("finalStandings", scores);
+        evidence.put(scene + "Standings", scores);
     }
 
     private static void require(boolean condition, String message) {

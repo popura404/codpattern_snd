@@ -83,6 +83,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     boolean waiting() { return phase == Phase.WAITING; }
     boolean playing() { return phase == Phase.PLAYING; }
     boolean ended() { return phase == Phase.ENDED; }
+    boolean showingResult() { return phase == Phase.ROUND_END || ended(); }
     boolean roundResolved() { return phase == Phase.ROUND_RESOLVED; }
     boolean preparing() { return phase == Phase.COUNTDOWN || phase == Phase.WARMUP; }
     boolean activeCombat() { return playing() && currentMatch(); }

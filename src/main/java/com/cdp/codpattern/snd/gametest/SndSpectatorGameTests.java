@@ -24,6 +24,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundTeleportToEntityPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -273,7 +274,7 @@ public final class SndSpectatorGameTests {
             home = helper.absolutePos(new BlockPos(0, 2, 0));
             // Seal the arena against world-generation fluids, as in the existing integration fixtures.
             for (int x = -3; x <= 14; x++) for (int z = -3; z <= 14; z++) {
-                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(home.offset(x, 4, z), Blocks.SEA_LANTERN.defaultBlockState());
                 if (x == -3 || x == 14 || z == -3 || z == 14)
                     for (int y = -1; y <= 4; y++) level.setBlockAndUpdate(home.offset(x, y, z), Blocks.STONE.defaultBlockState());
             }
@@ -284,6 +285,7 @@ public final class SndSpectatorGameTests {
             }
             map = new SndMap(level, "snd-spectator-" + UUID.randomUUID().toString().substring(0, 8),
                     new AreaData(home.offset(-2, -1, -2), home.offset(13, 3, 13)));
+            level.getEntitiesOfClass(Mob.class, map.getMapArea().getBlockInclusiveAABB()).forEach(Entity::discard);
             map.replaceDeployment(new SndDeployment(List.of(point(home.offset(2, 0, 3))), List.of(point(home.offset(11, 0, 3))),
                     Optional.of(point(home.offset(5, 0, 3))),
                     Optional.of(new AreaData(home.offset(2, 0, 7), home.offset(4, 2, 9))),
@@ -320,8 +322,8 @@ public final class SndSpectatorGameTests {
         void start() {
             for (var player : players) if (map.checkGameHasPlayer(player))
                 check(map.roomHandle().readyPort().orElseThrow().setPlayerReady(player, true), "Ready failed");
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 60,
-                    "ROUND_RESULT", 5, "MATCH_RESULT", 5, "WINS", 6), () -> SndTestRules.unanimousStart(map, players));
+            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 60, "WINS", 6),
+                    () -> SndTestRules.unanimousStart(map, players));
             check(map.isPreparing(), "Spectator fixture did not start");
         }
         void kill(ServerPlayer player) {
