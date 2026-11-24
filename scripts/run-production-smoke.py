@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -13,12 +14,12 @@ from pathlib import Path
 project = Path(__file__).resolve().parents[1]
 smoke = project / "build/production-smoke"
 baseline = project.parent / "codPattern/build/zombies-compat-audit/runtime-plain"
-parser = argparse.ArgumentParser(description="Run the pinned S&D release in the real Forge SRG server runtime.")
+parser = argparse.ArgumentParser(description="Run an S&D release in the real Forge SRG server runtime.")
 parser.add_argument("run_id", help="Unique run directory suffix. Existing runs are never overwritten.")
 parser.add_argument("expected_sha256", help="SHA-256 of the final release JAR.")
 parser.add_argument("--addon", type=Path, help="S&D release JAR, defaults to build/libs for --addon-version.")
-parser.add_argument("--addon-version", default="0.7.11b", help="Expected S&D version in the release metadata")
-parser.add_argument("--codpattern-jar", type=Path, help="CodPattern release JAR matching the exact dependency declared by S&D.")
+parser.add_argument("--addon-version", default="0.7.12b", help="Expected S&D version in the release metadata")
+parser.add_argument("--codpattern-jar", type=Path, help="Test a specific CodPattern release JAR against the addon's dependency range.")
 parser.add_argument("--with-zombies", type=Path, nargs="?",
                     const=project.parent / "zombies-addon/build/libs/codpattern-zombies-0.2.7b.jar",
                     help="Also load this CDPZ release in the isolated server.")
@@ -41,9 +42,10 @@ def sha256(path):
 
 assert sha256(addon) == expected, "Release jar mismatch"
 sources = project / "src/main/java/com/cdp/codpattern/snd/gametest"
-release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18, "0.7.11b": 18}
+release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18, "0.7.11b": 18, "0.7.12b": 18}
 source_test_count = sum(len(re.findall(r"@GameTest\s*\(", source.read_text(encoding="utf-8")))
                         for source in sources.glob("*GameTests.java"))
+release = tuple(map(int, args.addon_version.removesuffix("b").split("."))) if args.addon_version in release_test_counts else ()
 test_count = args.expected_tests if args.expected_tests is not None else release_test_counts.get(args.addon_version, source_test_count)
 assert test_count >= 2, "Run at least the room and deployment test suites"
 if args.addon_version in release_test_counts:
@@ -65,12 +67,19 @@ def windows_path(path):
 
 legacy = [windows_path(line) for line in (baseline / "legacy-classpath.txt").read_text().splitlines() if line]
 assert all(Path(path).is_file() for path in legacy)
+java = r"C:\Program Files\Java\jdk-17\bin\java.exe"
 with zipfile.ZipFile(addon) as jar:
     metadata = tomllib.loads(jar.read("META-INF/mods.toml").decode("utf-8"))
     dependency, = [dep for dep in metadata["dependencies"]["codpattern_snd"] if dep["modId"] == "codpattern"]
-    pin = re.fullmatch(r"\[([A-Za-z0-9.+_-]+)\]", dependency["versionRange"])
-    assert pin, "Expected an exact CodPattern dependency in the S&D release"
-    core_version = pin.group(1)
+    core_range = dependency["versionRange"]
+    bounds = re.fullmatch(r"\[([A-Za-z0-9.+_-]+)(\]|,\))", core_range)
+    assert bounds, f"Unsupported CodPattern dependency: {core_range}"
+    core_minimum = bounds.group(1)
+    exact_pin = bounds.group(2) == "]"
+    if args.addon_version == "0.7.12b":
+        assert core_range == "[0.9.0b,)", f"Wrong CodPattern requirement for this release: {core_range}"
+    elif release and release < (0, 7, 12):
+        assert exact_pin, f"This historical release requires an exact CodPattern dependency: {core_range}"
 
 def jar_versions(origin):
     with zipfile.ZipFile(origin) as jar:
@@ -92,11 +101,21 @@ baseline_core, = [path for path, versions in baseline_mods.items() if "codpatter
 tacz, = [path for path, versions in baseline_mods.items() if "tacz" in versions]
 if args.codpattern_jar:
     core = args.codpattern_jar.resolve()
-elif baseline_mods[baseline_core]["codpattern"] == core_version:
-    core = baseline_core
 else:
-    core = project.parent / "codPattern/build/libs" / f"codpattern-{core_version}.jar"
-assert core.is_file(), f"Missing CodPattern {core_version} at {core}. Supply --codpattern-jar."
+    build_version = core_minimum if exact_pin else re.search(
+        r"(?m)^codpattern_version\s*=\s*(\S+)", (project / "gradle.properties").read_text()).group(1)
+    caches = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches"
+    filename = f"cod-pattern-{build_version}.jar"
+    modules = caches / "modules-2/files-2.1/maven.modrinth/cod-pattern" / build_version
+    downloader = caches / "forge_gradle/maven_downloader/maven/modrinth/cod-pattern" / build_version
+    candidates = [downloader / filename, *modules.glob(f"*/{filename}")]
+    if exact_pin:
+        if baseline_mods[baseline_core]["codpattern"] == build_version:
+            candidates.append(baseline_core)
+        candidates.append(project.parent / "codPattern/build/libs" / f"codpattern-{build_version}.jar")
+    core = next((path for path in candidates if path.is_file()), None)
+    assert core, f"Missing cached CodPattern {build_version}. Resolve the Gradle dependency or supply --codpattern-jar."
+assert core.is_file(), f"Missing CodPattern JAR at {core}"
 mods = [core, tacz, baseline / "gametest-mods/refit-production-test-bootstrap.jar", addon]
 if args.with_zombies:
     mods.append(args.with_zombies.resolve())
@@ -106,13 +125,23 @@ for origin in mods:
     versions = jar_versions(origin)
     assert not (mod_versions.keys() & versions.keys()), f"Duplicate mod IDs from {origin}"
     mod_versions.update(versions)
-assert mod_versions.get("codpattern") == core_version, mod_versions
+core_version = mod_versions["codpattern"]
+if not args.codpattern_jar:
+    assert core_version == build_version, f"Expected {build_version} in {core.name}, got {core_version}"
+if exact_pin:
+    assert core_version == core_minimum, f"CodPattern {core_version} does not match {core_range}"
+elif core_version != core_minimum:
+    # Use the same Maven version ordering as Forge, including its qualifier and numeric rules.
+    comparator, = [path for path in legacy if Path(path).name.startswith("maven-artifact-")]
+    lines = subprocess.check_output([java, "-cp", comparator, "org.apache.maven.artifact.versioning.ComparableVersion",
+                                    core_minimum, core_version], text=True).splitlines()
+    assert any(line.strip() in (f"{core_minimum} < {core_version}", f"{core_minimum} == {core_version}")
+               for line in lines), f"CodPattern {core_version} does not satisfy {core_range}"
 assert mod_versions.get("codpattern_snd") == args.addon_version, mod_versions
 assert mod_versions.get("tacz") == "1.1.8-hotfix2", mod_versions
 with zipfile.ZipFile(addon) as jar:
     names = jar.namelist()
     # Resource checks accumulate with each release. Unlisted experimental builds use the common checks.
-    release = tuple(map(int, args.addon_version.removesuffix("b").split("."))) if args.addon_version in release_test_counts else ()
     if release >= (0, 7, 8):
         base = "assets/codpattern_snd/"
         events = json.loads(jar.read(base + "sounds.json"))
@@ -215,7 +244,7 @@ for origin in mods:
     destination = shutil.copy2(origin, runtime_mods / origin.name)
     mod_hashes[origin.name] = sha256(Path(destination))
 command = json.loads((baseline / "gametest/command.json").read_text(encoding="utf-8"))
-command[0] = r"C:\Program Files\Java\jdk-17\bin\java.exe"
+command[0] = java
 for index, value in enumerate(command[1:], 1):
     if value.startswith("-Dforge.enabledGameTestNamespaces="):
         command[index] = "-Dforge.enabledGameTestNamespaces=codpattern_snd"
@@ -252,12 +281,17 @@ with console.open("wb") as output:
 log = console.read_text(encoding="utf-8",errors="replace")
 completed = re.findall(r"(\d+) GAME TESTS COMPLETE", log)
 passed = re.findall(r"All (\d+) required tests passed", log)
+debug_log = target / "logs/debug.log"
+found_cores = set(re.findall(r"Found valid mod file (.+?) with \{codpattern\} mods - versions \{([^}\r\n]+)\}",
+                             debug_log.read_text(encoding="utf-8", errors="replace") if debug_log.exists() else ""))
 success = (not timed_out and exit_code == 0
-           and completed == [str(test_count)] and passed == [str(test_count)])
+           and completed == [str(test_count)] and passed == [str(test_count)]
+           and found_cores == {(core.name, core_version)})
 summary = {"success": success, "exitCode": exit_code, "timedOut": timed_out,
            "elapsedSeconds": round(time.monotonic() - started, 2), "expectedTests": test_count,
            "completedTests": completed, "passedRequiredTests": passed,
-           "addonSha256": expected, "mods": mod_versions, "console": str(console)}
+           "addonSha256": expected, "mods": mod_versions, "codpatternRange": core_range,
+           "forgeCodPattern": sorted(found_cores), "console": str(console)}
 summary["worldSource"] = str(world_source) if world_source else None
 (target / "result.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 print("Java exit =", exit_code, "timeout =", timed_out)

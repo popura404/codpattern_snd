@@ -1,10 +1,10 @@
 # CodPattern 搜索与摧毁附属
 
-当前版本 **0.7.11b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。比分、存活人数、击杀播报和结算 HUD 均从玩家视角显示己方蓝色、敌方红色。
+当前版本 **0.7.12b** 提供搜索与摧毁模式部署工具、双队候场、单命回合、背包发放、炸弹拾取与掉落、A/B 安装与拆除、引信和整场结算，并接入 AEGIS C4 物品、世界模型、第一人称安装动画及死亡镜头与队友观战。攻守每 3 回合轮换，默认先取 6 分获胜。比分、存活人数、击杀播报和结算 HUD 均从玩家视角显示己方蓝色、敌方红色。
 
 ## 试玩
 
-1. 在客户端和服务端的 `mods` 目录安装本附属、CodPattern **0.9.0b** 及本体要求的 TaCZ。目标环境为 Minecraft 1.20.1、Forge 47.4.0 和 Java 17。
+1. 在客户端和服务端的 `mods` 目录安装本附属、**0.9.0b 或更高版本**的 CodPattern 和本体要求的 TaCZ。目标环境为 Minecraft 1.20.1、Forge 47.4.0 和 Java 17。
 2. 管理员（权限等级 2）主手持 **搜索与摧毁模式部署工具**，按 **Ctrl＋右键**打开面板。输入地图名，在面板外可见的场景中左键点边界的第一个角，右键点对角，再点击「创建地图」。地图边界需要覆盖玩家活动的高度。也可以收起面板，走到另一处继续标点，再用 Ctrl＋右键打开。
 3. 选择「进攻出生」「防守出生」或「取包点」，在场景中点地面上表面，确认位置后点击「保存标记」。出生点可添加多个。A、B 包区分别用左右键选择矩形的两个对角，再保存；**包区只判断 X/Z，可以点同一层地板**。手持工具时可查看已保存的位置、出生朝向和区域边界，白色标记表示当前草稿。按需设置结束传送点，最后点击「校验部署」检查缺项、落点和区域重叠。
 4. 玩家站在安全地面上，从暂停菜单进入 **模式房间 → 搜索与摧毁**，选择地图、加入队伍并点击「准备」。全员准备后，任一房员可以点「发起开始投票」。每人（包括发起者）都要在 15 秒内点「接受」。单人也可以自己投票开局。
@@ -54,7 +54,7 @@ A/B 包区的地面边框沿部署时选定的矩形外沿绘制，颜色和显�
 
 ## 从源码构建和测试
 
-本工程优先使用同级 `codPattern/build/libs/codpattern-0.9.0b.jar`，本地缺少该文件时从 Modrinth 获取同版本依赖。也可以用 `-PcodpatternJar=<本体发行 JAR 的绝对路径>` 指定位置。Gradle 会对依赖做开发环境映射，最终产出独立附属。
+Gradle 从 Modrinth Maven 获取官方 CDP 发行包，当前编译依赖为 `maven.modrinth:cod-pattern:0.9.0b`。`gradle.properties` 的 `codpattern_version` 指定编译版本，`codpattern_min_version` 指定客户端和服务端的最低加载版本。[CDP 官方版本列表](https://modrinth.com/mod/cod-pattern/versions)
 
 完整开发计划随仓库保存为 [PLAN.md](PLAN.md)。AEGIS 原始工程副本、来源和转换说明见 [model-source/README.md](model-source/README.md)。第一人称机位在工作副本 `model-source/AEGIS_04_idle_view.bbmodel` 的 `positioning → idle_view` 分组中调整；保存后执行 `python tools/convert_aegis.py` 重建模型与贴图，原始提供文件不会被修改。运行时使用附属自身的模型渲染器，无需另装动画库。
 
@@ -63,7 +63,7 @@ A/B 包区的地面边框沿部署时选定的矩形外沿绘制，颜色和显�
 .\gradlew.bat runGameTestServer
 ```
 
-发行文件为 `build/libs/codpattern-snd-0.7.11b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
+发行文件为 `build/libs/codpattern-snd-0.7.12b.jar`。GameTest 在 `build/gametest/run` 的独立世界运行，覆盖部署权限、旧地图升级、房间进退、回合、炸弹及死亡观战流程。
 
 6v6 结算实机记录位于 `build/settlement-250-red/` 和 `build/settlement-250-blue/`。运行 `python scripts/check-result-stages.py build/settlement-250-blue` 可检查普通回合先出标题、决胜局两页切换和小窗口两侧各六行战绩。正式发行包的服务端测试结果位于 `build/production-smoke/run-settlement-250-release/result.json`。
 

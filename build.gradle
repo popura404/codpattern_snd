@@ -45,34 +45,31 @@ mixin {
     config 'codpattern_snd.mixins.json'
 }
 
-// Use the sibling release JAR when developing both projects together.
-def mainJar = file(findProperty('codpatternJar') ?: "../codPattern/build/libs/codpattern-${codpattern_version}.jar")
 repositories {
-    if (mainJar.isFile()) {
-        ivy {
-            name = 'localCodPattern'
-            url = mainJar.parentFile.toURI()
-            patternLayout { artifact mainJar.name }
-            metadataSources { artifact() }
-            content { includeVersion 'local.codpattern', 'codpattern', codpattern_version }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
         }
+        forRepositories(fg.repository)
+        filter { includeGroup 'maven.modrinth' }
     }
     maven { url = 'https://www.cursemaven.com'; content { includeGroup 'curse.maven' } }
-    maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } }
 }
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
-    implementation fg.deobf(mainJar.isFile() ? "local.codpattern:codpattern:${codpattern_version}"
-            : "maven.modrinth:cod-pattern:${codpattern_version}")
+    implementation fg.deobf("maven.modrinth:cod-pattern:${codpattern_version}")
     implementation fg.deobf('curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543')
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
 tasks.named('processResources', ProcessResources) {
-    inputs.properties(mod_version: version, codpattern_version: codpattern_version)
+    inputs.properties(mod_version: version, codpattern_min_version: codpattern_min_version)
     filesMatching('META-INF/mods.toml') {
-        expand(mod_version: version, codpattern_version: codpattern_version)
+        expand(mod_version: version, codpattern_min_version: codpattern_min_version)
     }
 }
 

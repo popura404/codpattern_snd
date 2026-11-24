@@ -25,6 +25,6 @@ side="BOTH"
 [[dependencies.codpattern_snd]]
 modId="codpattern"
 mandatory=true
-versionRange="[${codpattern_version}]"
+versionRange="[${codpattern_min_version},)"
 ordering="AFTER"
 side="BOTH"
