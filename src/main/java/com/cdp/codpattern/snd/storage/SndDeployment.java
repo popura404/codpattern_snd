@@ -145,19 +145,24 @@ public record SndDeployment(List<SpawnPointData> attackSpawns, List<SpawnPointDa
 
     public static boolean safeGround(ServerLevel level, SpawnPointData point) {
         var feet = point.getPosition();
-        if (!level.dimension().equals(point.getDimension()) || !inWorld(level, feet) || !inWorld(level, feet.above())
-                || !Float.isFinite(point.getYaw()) || !Float.isFinite(point.getPitch())) return false;
+        if (!level.dimension().equals(point.getDimension()) || !Float.isFinite(point.getYaw())
+                || !Float.isFinite(point.getPitch()) || !safeTerrain(level, feet)) return false;
+        AABB body = new AABB(feet.getX() + 0.2, feet.getY(), feet.getZ() + 0.2,
+                feet.getX() + 0.8, feet.getY() + 1.8, feet.getZ() + 0.8);
+        return !level.getBlockCollisions(null, body).iterator().hasNext()
+                && level.getBlockCollisions(null, body.move(0, -0.02, 0)).iterator().hasNext();
+    }
+
+    public static boolean safeTerrain(ServerLevel level, BlockPos feet) {
+        if (!inWorld(level, feet) || !inWorld(level, feet.above())
+                || !level.getFluidState(feet).isEmpty() || !level.getFluidState(feet.above()).isEmpty()) return false;
         for (BlockPos pos : List.of(feet.below(), feet, feet.above())) {
             var state = level.getBlockState(pos);
             if (state.is(BlockTags.FIRE) || state.is(BlockTags.CAMPFIRES) || state.is(Blocks.MAGMA_BLOCK)
                     || state.is(Blocks.CACTUS) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.POWDER_SNOW)
                     || state.is(Blocks.WITHER_ROSE)) return false;
         }
-        AABB body = new AABB(feet.getX() + 0.2, feet.getY(), feet.getZ() + 0.2,
-                feet.getX() + 0.8, feet.getY() + 1.8, feet.getZ() + 0.8);
-        return level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty()
-                && !level.getBlockCollisions(null, body).iterator().hasNext()
-                && level.getBlockCollisions(null, body.move(0, -0.02, 0)).iterator().hasNext();
+        return true;
     }
 
     private static SpawnPointData copyPoint(SpawnPointData point) {

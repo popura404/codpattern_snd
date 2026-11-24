@@ -18,7 +18,7 @@ parser = argparse.ArgumentParser(description="Run an S&D release in the real For
 parser.add_argument("run_id", help="Unique run directory suffix. Existing runs are never overwritten.")
 parser.add_argument("expected_sha256", help="SHA-256 of the final release JAR.")
 parser.add_argument("--addon", type=Path, help="S&D release JAR, defaults to build/libs for --addon-version.")
-parser.add_argument("--addon-version", default="0.7.12b", help="Expected S&D version in the release metadata")
+parser.add_argument("--addon-version", default="0.7.13b", help="Expected S&D version in the release metadata")
 parser.add_argument("--codpattern-jar", type=Path, help="Test a specific CodPattern release JAR against the addon's dependency range.")
 parser.add_argument("--with-zombies", type=Path, nargs="?",
                     const=project.parent / "zombies-addon/build/libs/codpattern-zombies-0.2.7b.jar",
@@ -42,7 +42,7 @@ def sha256(path):
 
 assert sha256(addon) == expected, "Release jar mismatch"
 sources = project / "src/main/java/com/cdp/codpattern/snd/gametest"
-release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18, "0.7.11b": 18, "0.7.12b": 18}
+release_test_counts = {"0.2.1": 6, "0.3.0": 9, "0.3.1": 9, "0.3.2": 9, "0.4.0": 10, "0.4.1": 11, "0.5.0": 14, "0.6.0": 14, "0.6.0b": 14, "0.6.1b": 14, "0.6.2b": 14, "0.6.3b": 14, "0.6.4b": 14, "0.6.5b": 14, "0.6.6b": 14, "0.7.0b": 15, "0.7.1b": 16, "0.7.2b": 17, "0.7.3b": 17, "0.7.4b": 17, "0.7.5b": 17, "0.7.6b": 18, "0.7.7b": 18, "0.7.8b": 18, "0.7.9b": 18, "0.7.10b": 18, "0.7.11b": 18, "0.7.12b": 18, "0.7.13b": 19}
 source_test_count = sum(len(re.findall(r"@GameTest\s*\(", source.read_text(encoding="utf-8")))
                         for source in sources.glob("*GameTests.java"))
 release = tuple(map(int, args.addon_version.removesuffix("b").split("."))) if args.addon_version in release_test_counts else ()
@@ -76,7 +76,7 @@ with zipfile.ZipFile(addon) as jar:
     assert bounds, f"Unsupported CodPattern dependency: {core_range}"
     core_minimum = bounds.group(1)
     exact_pin = bounds.group(2) == "]"
-    if args.addon_version == "0.7.12b":
+    if args.addon_version in {"0.7.12b", "0.7.13b"}:
         assert core_range == "[0.9.0b,)", f"Wrong CodPattern requirement for this release: {core_range}"
     elif release and release < (0, 7, 12):
         assert exact_pin, f"This historical release requires an exact CodPattern dependency: {core_range}"

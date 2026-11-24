@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -199,7 +200,7 @@ public final class SndBomb {
                 return;
             }
             if (input != Input.PRESS) return;
-            if (state == State.GROUND && map.isAttacker(player) && reachable(player, position)) {
+            if (state == State.GROUND && map.isAttacker(player) && pickupReachable(player, position)) {
                 state = State.CARRIED;
                 carrier = player.getUUID();
                 lastSafeCarrierPosition = safePosition(player.blockPosition()) ? grounded(player.blockPosition()) : position;
@@ -211,7 +212,7 @@ public final class SndBomb {
             }
             if (state == State.CARRIED && player.getUUID().equals(carrier)) {
                 String selected = plantSite(player);
-                if (!selected.isEmpty()) begin(player, Action.PLANT, selected, grounded(player.blockPosition()));
+                if (!selected.isEmpty()) begin(player, Action.PLANT, selected, player.position());
             } else if (state == State.PLANTED && !map.isAttacker(player) && defuseReachable(player, position)) {
                 begin(player, Action.DEFUSE, site, position);
                 map.getServerLevel().playSound(null, position.x, position.y, position.z,
@@ -265,7 +266,7 @@ public final class SndBomb {
             announce(false, "message.codpattern_snd.bomb_exploded");
             var level = map.getServerLevel();
             level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, position.x, position.y + .3, position.z, 1, 0, 0, 0, 0);
-            level.playSound(null, BlockPos.containing(position), SoundEvents.GENERIC_EXPLODE, SoundSource.BLOCKS, 2, 1);
+            level.playSound(null, position.x, position.y, position.z, SoundEvents.GENERIC_EXPLODE, SoundSource.BLOCKS, 2, 1);
             return Outcome.EXPLODED;
         }
         if (operation == null) return Outcome.NONE;
@@ -288,14 +289,14 @@ public final class SndBomb {
             setOperation(null);
             syncVisualEntity();
             announce(false, "message.codpattern_snd.bomb_planted", site);
-            map.getServerLevel().playSound(null, BlockPos.containing(position), SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 1, .7f);
+            map.getServerLevel().playSound(null, position.x, position.y, position.z, SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 1, .7f);
             return Outcome.PLANTED;
         }
         state = State.DEFUSED;
         setOperation(null);
         discardVisualEntity();
         announce(false, "message.codpattern_snd.bomb_defused");
-        map.getServerLevel().playSound(null, BlockPos.containing(position), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 1, 1);
+        map.getServerLevel().playSound(null, position.x, position.y, position.z, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 1, 1);
         return Outcome.DEFUSED;
     }
 
@@ -394,9 +395,23 @@ public final class SndBomb {
                 && SndDeployment.safeGround(map.getServerLevel(), new SpawnPointData(map.getServerLevel().dimension(), feet, 0, 0));
     }
 
-    private boolean reachable(ServerPlayer player, Vec3 target) {
+    private boolean hasPlantSupport(ServerPlayer player, Vec3 anchor) {
+        var level = map.getServerLevel();
+        BlockPos feet = BlockPos.containing(anchor);
+        if (!inside(anchor) || !level.hasChunkAt(feet) || !SndDeployment.safeTerrain(level, feet)) return false;
+        // Sample only the surface touching the feet, including at fractional slab and stair heights.
+        double halfWidth = player.getBbWidth() / 2.0;
+        AABB contact = new AABB(anchor.x - halfWidth, anchor.y - 0.02, anchor.z - halfWidth,
+                anchor.x + halfWidth, anchor.y, anchor.z + halfWidth);
+        return level.getBlockCollisions(player, contact).iterator().hasNext();
+    }
+
+    private boolean pickupReachable(ServerPlayer player, Vec3 target) {
         if (target == null || !inside(target) || player.position().distanceToSqr(target) > INTERACTION_RANGE * INTERACTION_RANGE) return false;
-        return unobstructed(player, target);
+        Vec3 aim = target.add(0, .35, 0);
+        var hit = map.getServerLevel().clip(new ClipContext(player.getEyePosition(), aim,
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.MISS;
     }
 
     private boolean defuseReachable(ServerPlayer player, Vec3 target) {
@@ -404,13 +419,6 @@ public final class SndBomb {
         Vec3 delta = player.position().subtract(target);
         return delta.x * delta.x + delta.z * delta.z <= DEFUSE_HORIZONTAL_RANGE * DEFUSE_HORIZONTAL_RANGE
                 && Math.abs(delta.y) <= DEFUSE_VERTICAL_RANGE;
-    }
-
-    private boolean unobstructed(ServerPlayer player, Vec3 target) {
-        Vec3 aim = target.add(0, .35, 0);
-        var hit = map.getServerLevel().clip(new ClipContext(player.getEyePosition(), aim,
-                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return hit.getType() == HitResult.Type.MISS;
     }
 
     private String siteAt(Vec3 pos) {
@@ -422,14 +430,13 @@ public final class SndBomb {
     private String plantSite(ServerPlayer player) {
         if (state != State.CARRIED || !player.getUUID().equals(carrier) || !map.isAttacker(player)) return "";
         String selected = siteAt(player.position());
-        return !selected.isEmpty() && safePosition(player.blockPosition())
-                && siteContains(selected, grounded(player.blockPosition())) ? selected : "";
+        return !selected.isEmpty() && hasPlantSupport(player, player.position()) ? selected : "";
     }
 
     private String interactionPrompt(ServerPlayer player) {
         if (!current() || !map.isActiveCombat() || operation != null || !eligible(player)) return "none";
         boolean attack = map.isAttacker(player);
-        if (state == State.GROUND && attack && reachable(player, position)) return "pickup";
+        if (state == State.GROUND && attack && pickupReachable(player, position)) return "pickup";
         if (!plantSite(player).isEmpty()) return "plant";
         if (state == State.PLANTED && !attack && defuseReachable(player, position)) return "defuse";
         return "none";
@@ -447,8 +454,8 @@ public final class SndBomb {
         if (!eligible(player) || player.getInventory().selected != op.hotbar) return false;
         if (op.action == Action.PLANT) {
             return state == State.CARRIED && player.getUUID().equals(carrier) && map.isAttacker(player)
-                    && siteContains(op.site, player.position()) && safePosition(BlockPos.containing(op.position))
-                    && reachable(player, op.position);
+                    && siteContains(op.site, player.position()) && hasPlantSupport(player, op.position)
+                    && player.position().distanceToSqr(op.position) <= INTERACTION_RANGE * INTERACTION_RANGE;
         }
         return state == State.PLANTED && !map.isAttacker(player) && Objects.equals(position, op.position)
                 && defuseReachable(player, op.position);

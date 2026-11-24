@@ -25,6 +25,7 @@ import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ShootResult;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundDisconnectPacket;
@@ -49,6 +50,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -75,6 +77,58 @@ import java.util.function.BooleanSupplier;
 @PrefixGameTestTemplate(false)
 public final class SndBombGameTests {
     private SndBombGameTests() { }
+
+    @GameTest(template = "empty", batch = "snd_bomb_partial_blocks", timeoutTicks = 700)
+    public static void plantAndDefuseAtActualFeetOnSlabAndInOpenHalfOfStair(GameTestHelper helper) throws Exception {
+        var f = new Fixture(helper, 30, 1, 1, 10);
+        var s = new Script(f);
+        s.once(() -> {
+            var level = helper.getLevel();
+            level.setBlockAndUpdate(f.a, Blocks.STONE_SLAB.defaultBlockState());
+            // The north half rises to y+1. The south half has floor at y+.5 and is open above.
+            level.setBlockAndUpdate(f.b, Blocks.STONE_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.NORTH));
+            f.start();
+        });
+        for (BlockPos block : List.of(f.a, f.b)) {
+            boolean stair = block.equals(f.b);
+            String site = stair ? "B" : "A";
+            Vec3 feet = Vec3.atLowerCornerOf(block).add(.375, .5, stair ? .875 : .625);
+            s.await(f::playing);
+            s.once(() -> {
+                f.move(f.red, f.pickup);
+                f.pickup(f.red);
+                f.move(f.red, feet);
+                var body = f.red.getBoundingBox();
+                var level = helper.getLevel();
+                f.check(f.red.blockPosition().equals(block) && level.noCollision(f.red, body),
+                        "Carrier must stand inside the selected partial block, in free space at " + feet);
+                if (stair) f.check(level.getBlockCollisions(f.red, body.move(0, 0, -.5)).iterator().hasNext(),
+                        "The other half of the same stair cell must obstruct the carrier");
+                f.check(f.text(f.red, "bombPrompt").equals("plant"), "Missing plant prompt at " + feet);
+                f.begin(f.red);
+                f.check(f.text(f.red, "action").equals("PLANT"), "Plant press was rejected at " + feet);
+            });
+            s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
+            s.once(() -> {
+                f.release(f.red);
+                f.check(f.text(f.blue, "bombSite").equals(site)
+                                && f.assertObjectiveEntity().position().distanceToSqr(feet) < 1.0E-8,
+                        "Planted C4 must stay at the carrier's fractional feet position at site " + site);
+                f.move(f.red, f.pickup);
+                f.move(f.blue, feet);
+                f.check(f.text(f.blue, "bombPrompt").equals("defuse"), "Missing defuse prompt at " + feet);
+                f.begin(f.blue);
+                f.check(f.text(f.blue, "action").equals("DEFUSE"), "Defuse press was rejected at " + feet);
+            });
+            s.await(() -> f.phase().equals("ROUND_END"));
+            s.once(() -> {
+                f.release(f.blue);
+                f.check(f.text(f.blue, "roundReason").equals("defused") && f.number("blueScore") == (stair ? 2 : 1),
+                        "Defuse did not settle the round at site " + site);
+            });
+        }
+        s.run();
+    }
 
     @GameTest(template = "empty", batch = "snd_bomb_spectator", timeoutTicks = 1050)
     public static void eliminatedAttackersWatchThePlantedBombUntilResolution(GameTestHelper helper) throws Exception {
