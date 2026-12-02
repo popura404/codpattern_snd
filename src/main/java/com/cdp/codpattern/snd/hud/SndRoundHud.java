@@ -4,7 +4,8 @@ import com.cdp.codpattern.app.match.model.ModePlayerValue;
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.client.extension.ModeHudReplacementPolicy;
 import com.cdp.codpattern.client.gui.GuiTextHelper;
-import com.cdp.codpattern.client.gui.overlay.TdmHudOverlay;
+import com.cdp.codpattern.client.gui.overlay.LocalPlayerStatusHud;
+import com.cdp.codpattern.client.gui.overlay.PlayerScreenEffects;
 import com.cdp.codpattern.client.runtime.ModeHudReplacementPolicies;
 import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.SndTheme;
@@ -53,7 +54,7 @@ public final class SndRoundHud {
                                ModeRuntimeStateSnapshot snapshot) {
         Player subject = mc.getCameraEntity() instanceof Player player ? player : null;
         if (subject == mc.player && !mc.player.isSpectator()) {
-            TdmHudOverlay.INSTANCE.renderSharedPlayerScreenEffects(gui, partialTick, width, height);
+            PlayerScreenEffects.render(gui, partialTick, width, height, true);
         }
         int feedY = renderScorePanel(gui, mc.font, width, height, snapshot);
         SndSurvivorHud.render(gui, mc.font, width, height, snapshot, partialTick);
@@ -153,7 +154,7 @@ public final class SndRoundHud {
         String label = Component.translatable("hud.codpattern_snd.team_role",
                 Component.translatable("team.codpattern_snd." + team), teamRole(state)).getString();
         if (subject == mc.player) {
-            TdmHudOverlay.INSTANCE.renderSharedPlayerStatusHud(gui, mc.font, width, height, label, accent);
+            LocalPlayerStatusHud.render(gui, mc.font, width, height, label, accent);
         } else {
             // The built-in status renderer takes a LocalPlayer. FOLLOW uses the selected teammate's synced health.
             int x = 8, barWidth = Math.min(148, width / 2 - 16);

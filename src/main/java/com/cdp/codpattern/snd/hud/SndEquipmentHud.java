@@ -2,6 +2,8 @@ package com.cdp.codpattern.snd.hud;
 
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.client.gui.GuiTextHelper;
+import com.cdp.codpattern.client.gui.overlay.WeaponCardLayout;
+import com.cdp.codpattern.client.gui.overlay.WeaponCardLayout.Placement;
 import com.cdp.codpattern.compat.tacz.TaczGatewayProvider;
 import com.cdp.codpattern.compat.tacz.client.TaczClientApi;
 import com.cdp.codpattern.config.weaponfilter.WeaponFilterClientCache;
@@ -30,19 +32,11 @@ import org.lwjgl.opengl.GL11;
 import java.util.Arrays;
 import java.util.UUID;
 
-/** The zombie HUD's gun-card layout, with a neutral finish and the two S&D throwable slots. */
+/** The shared weapon card with a neutral finish and the two S&D throwable slots. */
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class SndEquipmentHud {
     private static final ResourceLocation TACZ_HUD = ResourceLocation.fromNamespaceAndPath("tacz", "tac_gun_hud_overlay");
     private static final ResourceLocation SEMI = modeTexture("semi"), AUTO = modeTexture("auto"), BURST = modeTexture("burst");
-    // Same reference canvas and anchors as the CDPZ weapon panel.
-    private static final float UNIT = 240f / 586f, WIDTH = 246, HEIGHT = 156 * UNIT, MARGIN = 12;
-    private static final float IMAGE_RIGHT = 384 * UNIT, IMAGE_WIDTH = IMAGE_RIGHT * .94f, IMAGE_HEIGHT = 128 * UNIT * .94f;
-    private static final float IMAGE_Y = 77 * UNIT - IMAGE_HEIGHT / 2;
-    private static final float AMMO_LEFT = 386.88f * UNIT, AMMO_RIGHT = 546.003f * UNIT + 6;
-    private static final float ICON_SIZE = 43 * UNIT, DIGIT_GAP = 6 * 25.2f * UNIT / 7;
-    private static final float RESERVE_LEFT = AMMO_RIGHT - 4 * DIGIT_GAP;
-    private static final float ICON_X = RESERVE_LEFT - DIGIT_GAP - ICON_SIZE;
     private static final float THROW_ICON = 20, COUNT_SCALE = .9f;
     // The top of the stock TaCZ panel, in GUI units from the bottom.
     private static final int STOCK_GUN_TOP = 44;
@@ -64,7 +58,7 @@ public final class SndEquipmentHud {
         int current = gun == null ? 0 : Math.max(0, gun.getCurrentAmmoCount(hand));
         int reserve = gun == null ? 0 : Math.max(0, TaczClientApi.resolveReserveAmmo(hand));
         String magazineText = ammoText(current, 3), reserveText = ammoText(reserve, 4);
-        Card card = layout(mc.font, width, height, magazineText.length(), reserveText.length());
+        Placement card = layout(mc.font, width, height, magazineText.length(), reserveText.length());
         if (card == null) return;
 
         float[] color = RenderSystem.getShaderColor().clone();
@@ -75,7 +69,7 @@ public final class SndEquipmentHud {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1, 1, 1, 1);
-            float throwableBottom = height - MARGIN;
+            float throwableBottom = height - WeaponCardLayout.MARGIN;
             if (gun != null && card.readable()) {
                 gui.pose().pushPose();
                 try {
@@ -91,7 +85,7 @@ public final class SndEquipmentHud {
                 throwableBottom = height - STOCK_GUN_TOP;
                 if (subject != mc.player) renderObservedFallback(gui, mc.font, hand, current, reserve, width, height);
             }
-            gui.pose().translate(width - MARGIN, throwableBottom, 0);
+            gui.pose().translate(width - WeaponCardLayout.MARGIN, throwableBottom, 0);
             float slotScale = card.readable() ? card.scale() : GuiTextHelper.referenceScale() * .6f;
             gui.pose().scale(slotScale, slotScale, 1);
             renderThrowables(gui, mc, snapshot, subject);
@@ -132,58 +126,46 @@ public final class SndEquipmentHud {
         ItemStack hand = subject.getMainHandItem();
         IGun gun = IGun.getIGunOrNull(hand);
         if (gun == null) return;
-        Card card = layout(mc.font, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight(),
+        Placement card = layout(mc.font, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight(),
                 ammoText(gun.getCurrentAmmoCount(hand), 3).length(), ammoText(TaczClientApi.resolveReserveAmmo(hand), 4).length());
         if (card != null && card.readable()) event.setCanceled(true);
     }
 
-    private record Card(float left, float top, float scale, float magazineScale, float reserveScale, float reserveY,
-                        boolean readable) { }
-
-    private static Card layout(Font font, int screenWidth, int screenHeight, int currentDigits, int reserveDigits) {
-        float reference = GuiTextHelper.referenceScale();
-        // Match ZombiesWeaponPanelLayout, including its fallback when the reserve digits cannot be read.
-        float availableWidth = Math.min(screenWidth - 2 * MARGIN, screenWidth * .30f);
-        float availableHeight = Math.min(screenHeight - 2 * MARGIN, screenHeight * .20f);
-        float scale = Math.min(reference, Math.min(availableWidth / WIDTH, availableHeight / HEIGHT));
-        float glyphHeight = font.lineHeight - 2f;
-        if (!Float.isFinite(scale) || scale <= 0 || glyphHeight <= 0) return null;
+    private static Placement layout(Font font, int screenWidth, int screenHeight, int currentDigits, int reserveDigits) {
         int advance = 1;
         for (char digit = '0'; digit <= '9'; digit++) advance = Math.max(advance, font.width(String.valueOf(digit)));
-        float small = 25.2f * UNIT / glyphHeight;
-        float large = small * (8f / 3f);
-        float fit = Math.min(1, Math.min((AMMO_RIGHT - AMMO_LEFT) / (Math.max(3, currentDigits) * advance * large),
-                (AMMO_RIGHT - RESERVE_LEFT) / (Math.max(4, reserveDigits) * advance * small)));
-        large *= fit;
-        small *= fit;
-        boolean readable = scale >= reference * .45f && glyphHeight * small * scale * 2f / reference >= 6f;
-        return new Card(screenWidth - MARGIN - WIDTH * scale, screenHeight - MARGIN - HEIGHT * scale, scale,
-                large, small, 117.4f * UNIT - glyphHeight * small / 2, readable);
+        return WeaponCardLayout.measure(screenWidth, screenHeight, GuiTextHelper.referenceScale(),
+                font.lineHeight, advance, currentDigits, reserveDigits).orElse(null);
     }
 
-    private static void renderGun(GuiGraphics gui, Font font, Card card, ItemStack stack, IGun gun,
+    private static void renderGun(GuiGraphics gui, Font font, Placement card, ItemStack stack, IGun gun,
                                   int current, String magazine, String reserve) {
         VertexConsumer vertices = gui.bufferSource().getBuffer(RenderType.gui());
         var pose = gui.pose().last().pose();
         vertices.vertex(pose, 0, 0, 0).color(21, 24, 28, 128).endVertex();
-        vertices.vertex(pose, 0, HEIGHT, 0).color(21, 24, 28, 128).endVertex();
-        vertices.vertex(pose, WIDTH, HEIGHT, 0).color(21, 24, 28, 0).endVertex();
-        vertices.vertex(pose, WIDTH, 0, 0).color(21, 24, 28, 0).endVertex();
+        vertices.vertex(pose, 0, WeaponCardLayout.HEIGHT, 0).color(21, 24, 28, 128).endVertex();
+        vertices.vertex(pose, WeaponCardLayout.WIDTH, WeaponCardLayout.HEIGHT, 0).color(21, 24, 28, 0).endVertex();
+        vertices.vertex(pose, WeaponCardLayout.WIDTH, 0, 0).color(21, 24, 28, 0).endVertex();
         gui.flush();
         ResourceLocation image = TaczClientApi.getGunHudTexture(stack);
-        if (image == null) item(gui, stack, IMAGE_RIGHT - IMAGE_HEIGHT, IMAGE_Y, IMAGE_HEIGHT);
-        else texture(gui, image, IMAGE_RIGHT - IMAGE_WIDTH, IMAGE_Y, IMAGE_WIDTH, IMAGE_HEIGHT);
+        if (image == null) {
+            item(gui, stack, WeaponCardLayout.IMAGE_RIGHT - WeaponCardLayout.IMAGE_HEIGHT,
+                    WeaponCardLayout.IMAGE_Y, WeaponCardLayout.IMAGE_HEIGHT);
+        } else {
+            texture(gui, image, WeaponCardLayout.IMAGE_X, WeaponCardLayout.IMAGE_Y,
+                    WeaponCardLayout.IMAGE_WIDTH, WeaponCardLayout.IMAGE_HEIGHT);
+        }
         int capacity = TaczGatewayProvider.gateway().resolveMagazineAmmo(stack);
         int color = capacity > 0 && current <= Math.max(1, Math.round(capacity * .25f)) ? LOW_AMMO : TEXT;
-        ammoNumber(gui, font, magazine, AMMO_RIGHT - (font.width(magazine) - 1) * card.magazineScale(),
-                29.8f * UNIT, card.magazineScale(), color);
-        ammoNumber(gui, font, reserve, AMMO_RIGHT - (font.width(reserve) - 1) * card.reserveScale(),
+        ammoNumber(gui, font, magazine, card.currentX(font.width(magazine)),
+                WeaponCardLayout.CURRENT_Y, card.currentScale(), color);
+        ammoNumber(gui, font, reserve, card.reserveX(font.width(reserve)),
                 card.reserveY(), card.reserveScale(), TEXT);
         gui.flush();
         FireMode mode = gun.getFireMode(stack);
         texture(gui, mode == FireMode.AUTO ? AUTO : mode == FireMode.BURST ? BURST : SEMI,
-                ICON_X, 95.9f * UNIT, ICON_SIZE, ICON_SIZE);
-        gui.fill(0, 0, Math.round(5 * UNIT), Math.round(HEIGHT), 0xCCD9D9D9);
+                WeaponCardLayout.ICON_X, WeaponCardLayout.ICON_Y, WeaponCardLayout.ICON_SIZE, WeaponCardLayout.ICON_SIZE);
+        gui.fill(0, 0, Math.round(WeaponCardLayout.BORDER_WIDTH), Math.round(WeaponCardLayout.HEIGHT), 0xCCD9D9D9);
         gui.flush();
     }
 
@@ -194,7 +176,7 @@ public final class SndEquipmentHud {
         if (image != null) texture(gui, image, width - 117, y, 39, 13);
         else item(gui, hand, width - 91, y, 13);
         String ammo = current + " / " + reserve;
-        gui.drawString(font, ammo, width - (int)MARGIN - font.width(ammo), y + 3, TEXT, true);
+        gui.drawString(font, ammo, width - (int) WeaponCardLayout.MARGIN - font.width(ammo), y + 3, TEXT, true);
     }
 
     private static void renderThrowables(GuiGraphics gui, Minecraft mc, ModeRuntimeStateSnapshot snapshot, Player subject) {
