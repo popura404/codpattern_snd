@@ -165,7 +165,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         if (p == null || !ready.setReady(p.getUUID(), value).accepted()) return false;
         if (!value) {
             vote.cancel();
-            if (initialPreparation()) cancelStart("message.codpattern_snd.start_cancelled");
+            if (initialPreparation()) cancelStart("message.codpattern_snd.start_cancelled", "START_CANCELLED");
         }
         refresh();
         if (waiting()) members().forEach(map::syncRuntimeState);
@@ -211,16 +211,15 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         refresh();
         return false;
     }
-    void beginCountdown(Set<UUID> voters) {
+    boolean beginCountdown(Set<UUID> voters, UUID approvedGeneration) {
         List<ServerPlayer> members = members();
         if (startProblem(members) != null || !voters.equals(SndStartVote.ids(members)) || !validStartDeployment()) {
             broadcast("message.codpattern.game.vote_failed");
             members.forEach(map::syncRuntimeState);
-            return;
+            return false;
         }
         try {
-            generation = map.termination().begin(roomId(), voters,
-                    map.matchEndTeleportPoint().orElse(null));
+            generation = approvedGeneration;
             rules = SndMatchRules.current();
             map.isStart = true;
             for (ServerPlayer player : members) {
@@ -230,8 +229,10 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             }
             broadcast("message.codpattern.game.vote_passed");
             phase(Phase.COUNTDOWN, PhaseStateMachine.PRE_GAME_COUNTDOWN_TICKS);
+            return true;
         } catch (RuntimeException error) {
-            abort(error);
+            abort(error, "START_FAILED");
+            return false;
         }
     }
     private void startWarmup(List<ServerPlayer> members) {
@@ -343,14 +344,14 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     private static void closeRefit(ServerPlayer p) {
         if (AttachmentEditSessionManager.hasSession(p.getUUID())) AttachmentEditSessionManager.abortSession(p, "snd_round");
     }
-    private void cancelStart(String key) {
+    private void cancelStart(String key, String reason) {
         broadcast(key);
-        map.termination().finishNormally(map);
+        map.termination().finish(map, generation, reason);
     }
-    private void abort(RuntimeException error) {
+    private void abort(RuntimeException error, String reason) {
         LogUtils.getLogger().error("S&D room {} could not start round {}", roomId(), round, error);
         clearReady();
-        cancelStart("message.codpattern_snd.round_aborted");
+        cancelStart("message.codpattern_snd.round_aborted", reason);
     }
     @Override public void tick(ModeRoomTickContext context) {
         if (!roomId().equals(context.roomId())) return;
@@ -359,7 +360,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
         if (!currentMatch()) return;
         try {
             var members = members();
-            if (members.isEmpty()) { map.termination().finishNormally(map); return; }
+            if (members.isEmpty()) { map.termination().finish(map, generation, "ROOM_EMPTY"); return; }
             if (phase == Phase.WARMUP) members.forEach(this::holdWarmupPosition);
             spectators.tick(members);
             if (playing()) {
@@ -385,10 +386,10 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 case COUNTDOWN, ROUND_END -> startWarmup(members);
                 case WARMUP -> openRound();
                 case ROUND_RESOLVED -> publishRoundResult();
-                case ENDED -> map.termination().finishNormally(map);
+                case ENDED -> map.termination().finish(map, generation, "NORMAL_END");
                 default -> { }
             }
-        } catch (RuntimeException error) { abort(error); }
+        } catch (RuntimeException error) { abort(error, initialPreparation() ? "START_FAILED" : "MODE_FAILURE"); }
     }
     private int aliveCount(String team, List<ServerPlayer> members) {
         return (int)members.stream().filter(p -> team(p).equals(team) && alive.contains(p.getUUID())).count();
@@ -409,6 +410,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
     }
     private void publishRoundResult() {
         boolean matchWon = matchWonAfterRound();
+        if (matchWon && !map.termination().beginResult(roomId(), generation, "NORMAL_END")) return;
         if ("red".equals(winner)) redScore++; else blueScore++;
         if (matchWon) {
             broadcast("message.codpattern_snd.match_won", side(winner), redScore, blueScore);

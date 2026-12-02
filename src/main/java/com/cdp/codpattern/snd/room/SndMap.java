@@ -160,12 +160,13 @@ public final class SndMap extends BaseMap implements ModeRoomBackedMap, EndTelep
     @Override
     public void leave(ServerPlayer player) {
         if (player == null || (!checkGameHasPlayer(player) && !checkSpecHasPlayer(player))) return;
+        UUID generation = termination().generation(roomId);
         rounds.beforeLeave(player);
         super.leave(player);
         rounds.removeMember(player.getUUID());
         CodTdmRoomManager.getInstance().markRoomListDirty();
         if (getMapTeams().getJoinedPlayersWithSpec().isEmpty()) {
-            termination().finishNormally(this);
+            termination().finish(this, generation, "ROOM_EMPTY");
         }
         syncToClient();
     }

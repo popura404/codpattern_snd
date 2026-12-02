@@ -254,6 +254,7 @@ public final class SndLifecycleGameTests {
                         require(run.phase().equals("WAITING") && run.text("canStartVote").equals("true"),
                                 "All-ready teammates must still wait for an explicit vote");
                         long rejected = openVote();
+                        UUID generation = run.termination.generation(run.map.roomId());
                         ModeRoomInteractionService.submitVoteResponse(run.red, rejected, true);
                         ModeRoomInteractionService.submitVoteResponse(run.red, rejected, true);
                         require(run.phase().equals("START_VOTE"), "One voter counted twice");
@@ -261,6 +262,10 @@ public final class SndLifecycleGameTests {
                         require(run.phase().equals("WAITING"), "A veto must end the vote");
 
                         long cancelled = openVote();
+                        ModeRoomInteractionService.submitVoteResponse(run.red, rejected, true);
+                        require(run.map.activeStartVoteId().orElseThrow() == cancelled
+                                        && generation.equals(run.termination.generation(run.map.roomId())),
+                                "A late answer from the vetoed vote must not affect the same-generation revote");
                         run.ready(run.blue, false);
                         require(run.phase().equals("WAITING") && run.text("canStartVote").equals("false"),
                                 "Withdrawing readiness must invalidate the vote");
@@ -290,6 +295,10 @@ public final class SndLifecycleGameTests {
                         require(run.phase().equals("COUNTDOWN") && run.integer("round") == 0
                                 && run.snapshot(run.red).remainingTimeTicks() == 200, "The accepted solo vote skipped the ten-second countdown");
                         require(run.map.activeStartVoteId().isEmpty(), "A passed vote must close");
+                        run.map.startGame();
+                        ModeRoomInteractionService.submitVoteResponse(run.red, solo, true);
+                        require(run.snapshot(run.red).remainingTimeTicks() == 200 && run.map.activeStartVoteId().isEmpty(),
+                                "Replaying the accepted vote or legacy start must not deploy again");
                         require(run.red.position().equals(origin), "Passing the vote moved the player before deployment");
                         Vec3 step = new Vec3(.5, 0, 0);
                         countdownPosition = origin.add(step);
@@ -472,6 +481,8 @@ public final class SndLifecycleGameTests {
                         run.ready(run.blue, false);
                         helper.assertTrue(run.phase().equals("WAITING") && !run.map.isPreparing(),
                                 "Unready must cancel and release the initial preparation");
+                        helper.assertTrue(run.termination.terminationReason(run.map.roomId()).equals("START_CANCELLED"),
+                                "Preparation cancellation must keep its cause through recovery");
                         freePosition = run.red.position().add(1, 0, 0);
                         run.red.moveTo(freePosition.x, freePosition.y, freePosition.z);
                         stage = 8;
@@ -981,6 +992,8 @@ public final class SndLifecycleGameTests {
                     "Disconnect during deployment must leave the remaining player in the countdown");
             leave(red);
             helper.assertTrue(map.deletionMembers().isEmpty() && !termination.hasLease(map.roomId()), "Disconnected lobby leaked a lifecycle lease");
+            helper.assertTrue(termination.terminationReason(map.roomId()).equals("ROOM_EMPTY"),
+                    "The last player's departure must close the original generation as empty");
             join(red, "red");
             join(blue, "blue");
             ready(red, true);

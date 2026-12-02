@@ -2,6 +2,7 @@ package com.cdp.codpattern.snd.room;
 
 import com.cdp.codpattern.adapter.forge.network.ModNetworkChannel;
 import com.cdp.codpattern.app.match.port.VoteControlPort;
+import com.cdp.codpattern.app.match.runtime.RoomStartCoordinator;
 import com.cdp.codpattern.app.match.runtime.vote.RoomVoteEngine;
 import com.cdp.codpattern.app.match.runtime.vote.RoomVoteEngine.FailureReason;
 import com.cdp.codpattern.network.match.VoteDialogPacket;
@@ -23,31 +24,31 @@ final class SndStartVote implements VoteControlPort, RoomVoteEngine.Policy<Strin
     private final SndMap map;
     private final SndRounds rounds;
     private final RoomVoteEngine<String> engine = new RoomVoteEngine<>(this, this);
-    private long wireId;
-    private Set<UUID> approved;
+    private record Vote(long engineId, long wireId, Set<UUID> members, RoomStartCoordinator.Request start) { }
+    private Vote active;
+    private Vote approved;
 
     SndStartVote(SndMap map, SndRounds rounds) {
         this.map = map;
         this.rounds = rounds;
     }
 
-    OptionalLong activeId() { return wireId == 0 ? OptionalLong.empty() : OptionalLong.of(wireId); }
+    OptionalLong activeId() { return active == null ? OptionalLong.empty() : OptionalLong.of(active.wireId()); }
 
     @Override public boolean initiateStartVote(UUID initiator) {
         if (initiator == null) return false;
-        if (wireId == 0 && rounds.startProblem(rounds.members()) == null
+        if (active == null && rounds.startProblem(rounds.members()) == null
                 && map.checkGameHasPlayer(initiator) && !rounds.validStartDeployment()) return false;
         return engine.initiate("START", initiator);
     }
     @Override public boolean initiateEndVote(UUID initiator) { return false; }
 
     @Override public boolean submitVoteResponse(UUID playerId, long voteId, boolean accepted) {
-        var snapshot = engine.activeSnapshot();
-        if (snapshot.isEmpty() || voteId != wireId) {
+        if (active == null || voteId != active.wireId()) {
             notifyPlayer(playerId, "message.codpattern.game.vote_expired");
             return false;
         }
-        return engine.submit(playerId, snapshot.get().voteId(), accepted);
+        return engine.submit(playerId, active.engineId(), accepted);
     }
 
     @Override public RoomVoteEngine.StartDecision prepareStart(String kind, UUID initiator, boolean active) {
@@ -83,10 +84,13 @@ final class SndStartVote implements VoteControlPort, RoomVoteEngine.Policy<Strin
     }
 
     @Override public void onStarted(RoomVoteEngine.Snapshot<String> vote) {
-        wireId = WIRE_SEQUENCE.incrementAndGet();
+        var service = map.termination();
+        var generation = service.begin(map.roomId(), vote.members(), map.matchEndTeleportPoint().orElse(null));
+        var request = service.starts().request(map.roomId(), generation).orElseThrow();
+        active = new Vote(vote.voteId(), WIRE_SEQUENCE.incrementAndGet(), vote.members(), request);
         var voters = rounds.members();
         var initiator = map.getServerLevel().getServer().getPlayerList().getPlayer(vote.initiator());
-        var dialog = new VoteDialogPacket(map.getMapName(), wireId, vote.kind(), initiator.getScoreboardName(),
+        var dialog = new VoteDialogPacket(map.getMapName(), active.wireId(), vote.kind(), initiator.getScoreboardName(),
                 vote.requiredVotes(), vote.totalMembers());
         // Core closes stale dialogs on snapshots outside START_VOTE. Publish that phase first.
         voters.forEach(map::syncRuntimeState);
@@ -98,22 +102,25 @@ final class SndStartVote implements VoteControlPort, RoomVoteEngine.Policy<Strin
                 vote.totalMembers(), vote.requiredVotes());
     }
     @Override public void onPassed(RoomVoteEngine.Snapshot<String> vote) {
-        wireId = 0;
-        approved = vote.members();
+        if (active == null || active.engineId() != vote.voteId()) return;
+        approved = active;
+        active = null;
         map.startGame();
     }
     // FPSMatch's public startGame entry only consumes a one-use authorization from the vote engine.
     void startApprovedMatch() {
         if (approved == null) return;
-        var voters = approved;
+        var passed = approved;
         approved = null;
-        rounds.beginCountdown(voters);
+        map.termination().starts().confirm(passed.start(),
+                () -> rounds.beginCountdown(passed.members(), passed.start().generation()));
     }
     @Override public void onFailed(RoomVoteEngine.Snapshot<String> vote, FailureReason reason) {
+        if (active == null || active.engineId() != vote.voteId()) return;
         resolved(reason == FailureReason.TIMEOUT ? "message.codpattern.game.vote_timeout_start" : "message.codpattern.game.vote_failed");
     }
     void cancel() {
-        if (wireId == 0) return;
+        if (active == null) return;
         engine.clear();
         resolved("message.codpattern.game.vote_failed");
     }
@@ -121,7 +128,8 @@ final class SndStartVote implements VoteControlPort, RoomVoteEngine.Policy<Strin
     void tick() { engine.tick(); }
 
     private void resolved(String key) {
-        wireId = 0;
+        map.termination().starts().cancel(active.start());
+        active = null;
         rounds.broadcast(key);
         rounds.members().forEach(map::syncRuntimeState);
     }
