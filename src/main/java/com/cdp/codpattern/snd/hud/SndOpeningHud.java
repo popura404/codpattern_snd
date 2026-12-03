@@ -2,6 +2,7 @@ package com.cdp.codpattern.snd.hud;
 
 import com.cdp.codpattern.app.match.model.ModeRuntimeStateSnapshot;
 import com.cdp.codpattern.app.match.model.RoomId;
+import com.cdp.codpattern.app.match.runtime.MatchOpeningTiming;
 import com.cdp.codpattern.app.tdm.service.PhaseStateMachine;
 import com.cdp.codpattern.client.gui.GuiTextHelper;
 import com.cdp.codpattern.client.gui.screen.ModeRoomScreen;
@@ -67,7 +68,7 @@ public final class SndOpeningHud {
     private static Fade fade(ModeRuntimeStateSnapshot state, float left) {
         if ("COUNTDOWN".equals(state.phaseKey()))
             return new Fade(smooth(1F - left / PhaseStateMachine.PREPARE_BLACKOUT_FADE_IN_TICKS), 0F);
-        int duration = Math.max(1, SndBombClientInput.number(state, "firstWarmupTicks", 300));
+        int duration = Math.max(1, SndBombClientInput.number(state, "firstWarmupTicks", MatchOpeningTiming.afterTeleportTicks()));
         // Short custom preparations still uncover the world before combat opens.
         float hold = PhaseStateMachine.PREPARE_BLACKOUT_HOLD_TICKS, out = PhaseStateMachine.PREPARE_BLACKOUT_FADE_OUT_TICKS;
         float scale = Math.min(1F, duration / (hold + out));

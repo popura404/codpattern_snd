@@ -21,6 +21,7 @@ import com.phasetranscrystal.fpsmatch.core.data.SpawnPointData;
 import com.phasetranscrystal.fpsmatch.core.map.SpawnSafetyValidator;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ShootResult;
+import com.tacz.guns.api.event.common.GunFireEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -45,6 +46,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.fml.LogicalSide;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -128,7 +130,7 @@ public final class SndLifecycleGameTests {
         return before - victim.getHealth();
     }
 
-    @GameTest(template = "empty", batch = "snd_combat_regen", timeoutTicks = 850)
+    @GameTest(template = "empty", batch = "snd_combat_regen", timeoutTicks = 1030)
     public static void combatRegenFollowsDamageAndRoundLives(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         var server = helper.getLevel().getServer();
@@ -140,7 +142,7 @@ public final class SndLifecycleGameTests {
             helper.onEachTick(() -> {
                 if (run.closed) return;
                 try {
-                    helper.assertTrue(helper.getTick() < 840, "Combat regeneration test stalled in " + run.phase());
+                    helper.assertTrue(helper.getTick() < 1020, "Combat regeneration test stalled in " + run.phase());
                     if (check.tick()) {
                         run.cleanup();
                         server.setPvpAllowed(originalPvp);
@@ -209,7 +211,7 @@ public final class SndLifecycleGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "snd_solo_start_vote", timeoutTicks = 660)
+    @GameTest(template = "empty", batch = "snd_solo_start_vote", timeoutTicks = 840)
     public static void startVotesRequireConsentAndAllowSoloRounds(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         var check = new StartVoteCheck(run);
@@ -290,20 +292,20 @@ public final class SndLifecycleGameTests {
                         ModeRoomInteractionService.submitVoteResponse(run.red, timeoutVote, true);
                         require(run.map.activeStartVoteId().orElseThrow() == solo, "An expired answer affected the new solo vote");
                         Vec3 origin = run.red.position();
-                        SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "ACTION", 2),
+                        SndTestRules.withSettings(Map.of("ACTION", 2),
                                 () -> ModeRoomInteractionService.submitVoteResponse(run.red, solo, true));
                         require(run.phase().equals("COUNTDOWN") && run.integer("round") == 0
-                                && run.snapshot(run.red).remainingTimeTicks() == 200, "The accepted solo vote skipped the ten-second countdown");
+                                && run.snapshot(run.red).remainingTimeTicks() == 100, "The accepted solo vote skipped the five-second countdown");
                         require(run.map.activeStartVoteId().isEmpty(), "A passed vote must close");
                         run.map.startGame();
                         ModeRoomInteractionService.submitVoteResponse(run.red, solo, true);
-                        require(run.snapshot(run.red).remainingTimeTicks() == 200 && run.map.activeStartVoteId().isEmpty(),
+                        require(run.snapshot(run.red).remainingTimeTicks() == 100 && run.map.activeStartVoteId().isEmpty(),
                                 "Replaying the accepted vote or legacy start must not deploy again");
                         require(run.red.position().equals(origin), "Passing the vote moved the player before deployment");
                         Vec3 step = new Vec3(.5, 0, 0);
                         countdownPosition = origin.add(step);
                         run.red.move(MoverType.SELF, step);
-                        deadline = now() + 200;
+                        deadline = now() + 100;
                         stage++;
                     }
                     case 2 -> {
@@ -351,7 +353,7 @@ public final class SndLifecycleGameTests {
     }
 
     // The separate batch avoids another test's deliberate global map-data reload.
-    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 2410)
+    @GameTest(template = "empty", batch = "snd_lifecycle", timeoutTicks = 2770)
     public static void sixWinsSwapSidesAndRestoreBeforeReopening(GameTestHelper helper) throws Exception {
         var run = new Run(helper);
         try {
@@ -380,7 +382,7 @@ public final class SndLifecycleGameTests {
         final Run run;
         final GameTestHelper helper;
         int stage;
-        long firstReadyAt, deadline;
+        long votePassedAt, deadline;
         Vec3 freePosition;
 
         WarmupCheck(Run run) { this.run = run; helper = run.helper; }
@@ -395,11 +397,11 @@ public final class SndLifecycleGameTests {
             run.join(run.blue, "blue");
             run.ready(run.red, true);
             run.ready(run.blue, true);
-            firstReadyAt = now();
             helper.assertTrue(run.phase().equals("WAITING"), "Readiness alone must not start a match");
             SndTestRules.unanimousStart(run.map, run.players);
-            helper.assertTrue(run.phase().equals("COUNTDOWN") && run.snapshot(run.red).remainingTimeTicks() == 200,
-                    "The vote must open a ten-second deployment countdown before teleport");
+            votePassedAt = now();
+            helper.assertTrue(run.phase().equals("COUNTDOWN") && run.snapshot(run.red).remainingTimeTicks() == 100,
+                    "The vote must open a five-second deployment countdown before teleport");
             combatActions(true);
         }
 
@@ -413,6 +415,8 @@ public final class SndLifecycleGameTests {
                     case 0 -> {
                         if (run.phase().equals("COUNTDOWN")) return;
                         preparation(300);
+                        helper.assertTrue(deadline == votePassedAt + 400,
+                                "First preparation must end exactly 400 ticks after the vote");
                         run.selectBag(run.red, 2);
                         helper.assertTrue(run.red.getInventory().getItem(8).is(Items.GOLD_INGOT)
                                         && run.red.getInventory().getItem(0).isEmpty(),
@@ -430,8 +434,8 @@ public final class SndLifecycleGameTests {
                             return;
                         }
                         helper.assertTrue(run.phase().equals("PLAYING") && now() >= deadline
-                                        && now() - firstReadyAt >= 500,
-                                "First preparation ended before fifteen full server seconds");
+                                        && now() <= deadline + 1,
+                                "Combat must open as soon as the fifteen-second preparation ends");
                         helper.assertTrue(run.hasPrimary(SECOND_PRIMARY),
                                 "The backpack selected during preparation must be issued in this round");
                         helper.assertTrue(!run.map.isPreparing() && run.red.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0,
@@ -481,6 +485,7 @@ public final class SndLifecycleGameTests {
                         run.ready(run.blue, false);
                         helper.assertTrue(run.phase().equals("WAITING") && !run.map.isPreparing(),
                                 "Unready must cancel and release the initial preparation");
+                        gunActions(false);
                         helper.assertTrue(run.termination.terminationReason(run.map.roomId()).equals("START_CANCELLED"),
                                 "Preparation cancellation must keep its cause through recovery");
                         freePosition = run.red.position().add(1, 0, 0);
@@ -535,7 +540,7 @@ public final class SndLifecycleGameTests {
             combatActions(true);
         }
 
-        void combatActions(boolean preparing) {
+        void gunActions(boolean preparing) {
             var player = run.red;
             var operator = IGunOperator.fromLivingEntity(player);
             var holder = operator.getDataHolder();
@@ -551,10 +556,17 @@ public final class SndLifecycleGameTests {
                         "TaCZ shooting guard is incorrect in " + run.phase() + ": " + shot);
                 if (preparing) helper.assertTrue(holder.shootTimestamp == beforeShot && holder.lastShootTimestamp == beforeLastShot,
                         "Rejected preparation shooting changed TaCZ's shot state");
+                var burst = new GunFireEvent(player, player.getMainHandItem(), LogicalSide.SERVER);
+                helper.assertTrue(MinecraftForge.EVENT_BUS.post(burst) == preparing,
+                        "Queued TaCZ burst shot has the wrong cancellation in " + run.phase());
             } finally {
                 holder.currentGunItem = originalGun;
             }
+        }
 
+        void combatActions(boolean preparing) {
+            gunActions(preparing);
+            var player = run.red;
             var level = helper.getLevel();
             var search = player.getBoundingBox().inflate(8);
             var before = level.getEntitiesOfClass(ThrownEgg.class, search).stream().map(Entity::getUUID).toList();
@@ -748,7 +760,7 @@ public final class SndLifecycleGameTests {
             join(blue, "blue");
             join(late, "blue");
             players.forEach(p -> ready(p, true));
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1),
+            SndTestRules.withSettings(Map.of("WARMUP", 1),
                     () -> SndTestRules.unanimousStart(map, players));
         }
 
@@ -788,14 +800,14 @@ public final class SndLifecycleGameTests {
 
         /** Apply supported server settings only while taking a match snapshot, then restore them. */
         void fastStart() {
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 2, "WINS", 6),
+            SndTestRules.withSettings(Map.of("WARMUP", 1, "ACTION", 2, "WINS", 6),
                     () -> SndTestRules.unanimousStart(map, players));
         }
 
         void tick() {
             if (closed) return;
             try {
-                helper.assertTrue(helper.getTick() < 2400, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
+                helper.assertTrue(helper.getTick() < 2760, "Lifecycle timed out in stage " + stage + ", snapshot=" + snapshot(red));
                 switch (stage) {
                     case 0 -> playSixWins();
                     case 1 -> waitForNormalRecovery();

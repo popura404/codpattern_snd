@@ -1,5 +1,6 @@
 package com.cdp.codpattern.snd;
 
+import com.cdp.codpattern.app.match.runtime.MatchOpeningTiming;
 import com.cdp.codpattern.app.tdm.service.TdmSettlementTiming;
 import net.minecraftforge.common.ForgeConfigSpec;
 
@@ -8,7 +9,6 @@ public record SndMatchRules(int firstWarmupTicks, int warmupTicks, int actionTic
                             int roundsToWin, int plantTicks, int defuseTicks, int fuseTicks) {
     public static final int ROUND_RESULT_TICKS = 6 * 20;
 
-    private static final ForgeConfigSpec.IntValue FIRST_WARMUP;
     private static final ForgeConfigSpec.IntValue WARMUP;
     private static final ForgeConfigSpec.IntValue ACTION;
     private static final ForgeConfigSpec.IntValue WINS;
@@ -20,8 +20,6 @@ public record SndMatchRules(int firstWarmupTicks, int warmupTicks, int actionTic
     static {
         var builder = new ForgeConfigSpec.Builder();
         builder.push("match");
-        FIRST_WARMUP = builder.comment("Preparation before round 1 of every new match.")
-                .defineInRange("firstWarmupSeconds", 15, 1, 120);
         WARMUP = builder.defineInRange("warmupSeconds", 5, 1, 120);
         ACTION = builder.defineInRange("actionSeconds", 120, 1, 1800);
         WINS = builder.defineInRange("roundsToWin", 6, 1, 30);
@@ -33,7 +31,7 @@ public record SndMatchRules(int firstWarmupTicks, int warmupTicks, int actionTic
     }
 
     public static SndMatchRules current() {
-        return new SndMatchRules(FIRST_WARMUP.get() * 20, WARMUP.get() * 20, ACTION.get() * 20, ROUND_RESULT_TICKS,
+        return new SndMatchRules(MatchOpeningTiming.afterTeleportTicks(), WARMUP.get() * 20, ACTION.get() * 20, ROUND_RESULT_TICKS,
                 TdmSettlementTiming.TOTAL_TICKS, WINS.get(), PLANT.get() * 20, DEFUSE.get() * 20, FUSE.get() * 20);
     }
 }

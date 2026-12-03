@@ -26,7 +26,7 @@ if options.is_file():
     shutil.copy2(options, target / "options.txt")
 rules = world / "serverconfig/codpattern_snd-server.toml"
 rules.parent.mkdir(parents=True, exist_ok=True)
-values = {"firstWarmupSeconds": 1, "warmupSeconds": 1, "actionSeconds": 120,
+values = {"warmupSeconds": 1, "actionSeconds": 120,
           "roundsToWin": 6,
           "plantSeconds": 5, "defuseSeconds": 5, "fuseSeconds": 20}
 rules.write_text("[match]\n" + "".join(f"{key} = {value}\n" for key, value in values.items()), encoding="utf-8")

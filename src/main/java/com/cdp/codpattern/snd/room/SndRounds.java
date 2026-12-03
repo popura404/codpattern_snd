@@ -3,10 +3,10 @@ package com.cdp.codpattern.snd.room;
 import com.cdp.codpattern.app.backpack.service.BackpackDistributor;
 import com.cdp.codpattern.app.match.model.*;
 import com.cdp.codpattern.app.match.port.*;
+import com.cdp.codpattern.app.match.runtime.MatchOpeningTiming;
 import com.cdp.codpattern.app.match.runtime.ready.DefaultReadyStateService;
 import com.cdp.codpattern.app.match.runtime.vote.RoomVoteEngine.FailureReason;
 import com.cdp.codpattern.app.tdm.service.CombatRegenService;
-import com.cdp.codpattern.app.tdm.service.PhaseStateMachine;
 import com.cdp.codpattern.app.tdm.service.WarmupMovementLockService;
 import com.cdp.codpattern.config.backpack.BackpackConfigRepository;
 import com.cdp.codpattern.config.path.ConfigPath;
@@ -228,7 +228,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
                 ThrowableInventoryService.abortSession(player, true);
             }
             broadcast("message.codpattern.game.vote_passed");
-            phase(Phase.COUNTDOWN, PhaseStateMachine.PRE_GAME_COUNTDOWN_TICKS);
+            phase(Phase.COUNTDOWN, MatchOpeningTiming.beforeTeleportTicks());
             return true;
         } catch (RuntimeException error) {
             abort(error, "START_FAILED");
@@ -263,7 +263,6 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             if (chosen == null) throw new IllegalStateException("No safe " + (attack ? "attacker" : "defender") + " spawn");
             spawns.put(p, chosen);
         }
-        phase(Phase.WARMUP, round == 1 ? rules.firstWarmupTicks() : rules.warmupTicks());
         for (var entry : spawns.entrySet()) {
             ServerPlayer p = entry.getKey();
             closeRefit(p);
@@ -280,6 +279,7 @@ final class SndRounds implements ReadyStatePort, ModeRoomTickPort, ModeCombatEve
             lockPosition(p);
             roundPlayers.add(p.getUUID());
         }
+        phase(Phase.WARMUP, round == 1 ? rules.firstWarmupTicks() : rules.warmupTicks());
         broadcast("message.codpattern_snd.round_start", round, side(attackers()));
     }
     private void openRound() {

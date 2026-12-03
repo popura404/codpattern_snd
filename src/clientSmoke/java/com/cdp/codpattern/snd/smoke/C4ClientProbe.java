@@ -28,6 +28,8 @@ import com.google.gson.GsonBuilder;
 import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import com.phasetranscrystal.fpsmatch.core.FPSMCore;
+import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+import com.tacz.guns.api.entity.ShootResult;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import com.tacz.guns.api.item.gun.FireMode;
@@ -271,7 +273,18 @@ public final class C4ClientProbe {
                         advance(Phase.PLAYING);
                 }
                 case PLAYING -> {
-                    if (!worked() || !playing() || !value("alive").equals("true")) return;
+                    if (!worked() || snapshot() == null) return;
+                    String phaseKey = snapshot().phaseKey();
+                    if (phaseKey.equals("COUNTDOWN") || phaseKey.equals("WARMUP")) {
+                        var shot = IClientPlayerGunOperator.fromLocalPlayer(mc.player).shoot();
+                        require(shot == ShootResult.FORGE_EVENT_CANCEL, "Local trigger accepted during " + phaseKey);
+                        evidence.put("match" + match + "FireBlocked" + phaseKey, true);
+                        return;
+                    }
+                    if (!playing() || !value("alive").equals("true")) return;
+                    require(evidence.containsKey("match" + match + "FireBlockedCOUNTDOWN")
+                                    && evidence.containsKey("match" + match + "FireBlockedWARMUP")
+                                    && !SndWarmupClientActions.blocked(mc.player), "Missed an opening fire lock or combat unlock");
                     require(value("round").equals("1") && number("redAlive") == 1 && number("blueAlive") == 1,
                             "Invalid first round: " + snapshot());
                     save("match" + match + "Playing");
@@ -601,7 +614,7 @@ public final class C4ClientProbe {
         evidence.put("participants", "One actual Minecraft client plus one synthetic server player; not a human multiplayer test");
         evidence.put("inputPath", "Local pickup/plant/cancel/defuse use SndBombKeys.INTERACT.setDown and production client tick -> SimpleChannel -> SndMap.bombInput");
         var rules = SndMatchRules.current();
-        require(rules.firstWarmupTicks() == 20 && rules.plantTicks() == 100 && rules.defuseTicks() == 100 && rules.fuseTicks() == 400,
+        require(rules.firstWarmupTicks() == 300 && rules.plantTicks() == 100 && rules.defuseTicks() == 100 && rules.fuseTicks() == 400,
                 "Wrong isolated probe timings " + rules);
         evidence.put("isolatedRules", rules.toString());
         var gun = GunItemBuilder.create().setId(new ResourceLocation("tacz:ak47")).setFireMode(FireMode.AUTO)

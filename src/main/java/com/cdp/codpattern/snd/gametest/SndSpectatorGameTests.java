@@ -178,7 +178,7 @@ public final class SndSpectatorGameTests {
         s.run();
     }
 
-    @GameTest(template = "empty", batch = "snd_spectator_cleanup", timeoutTicks = 700)
+    @GameTest(template = "empty", batch = "snd_spectator_cleanup", timeoutTicks = 1060)
     public static void leavingRejoiningAndEndingClearEverySpectatorSession(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper);
         var s = new Script(f);
@@ -322,7 +322,7 @@ public final class SndSpectatorGameTests {
         void start() {
             for (var player : players) if (map.checkGameHasPlayer(player))
                 check(map.roomHandle().readyPort().orElseThrow().setPlayerReady(player, true), "Ready failed");
-            SndTestRules.withSettings(Map.of("FIRST_WARMUP", 1, "WARMUP", 1, "ACTION", 60, "WINS", 6),
+            SndTestRules.withSettings(Map.of("WARMUP", 1, "ACTION", 60, "WINS", 6),
                     () -> SndTestRules.unanimousStart(map, players));
             check(map.isPreparing(), "Spectator fixture did not start");
         }
