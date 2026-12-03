@@ -126,13 +126,11 @@ public final class SndOpeningHud {
         String map = RoomId.decode(state.roomKey()).mapName();
         // Leave the middle lane for the warmup countdown, even with long map names.
         int maxWidth = Math.max(1, (width / 2 - 36) / 2);
-        int y = height - 90, color = alpha << 24 | 0xFFFFFF;
-        scaledText(gui, mc.font, GuiTextHelper.ellipsize(mc.font, Component.translatable("mode.codpattern_snd.name"), maxWidth),
-                20, y, 2F, color, false);
-        scaledText(gui, mc.font, GuiTextHelper.ellipsize(mc.font, map, maxWidth), 20, y + 28, 2F, color, false);
+        int mapY = height - 62, color = alpha << 24 | 0xFFFFFF;
+        scaledText(gui, mc.font, GuiTextHelper.ellipsize(mc.font, map, maxWidth), 20, mapY, 2F, color, false);
         long day = Math.floorMod(mc.level.getDayTime() + 6000L, 24000L);
         gui.drawString(mc.font, String.format(Locale.ROOT, "%02d:%02d", day / 1000, day % 1000 * 60 / 1000),
-                20, y + 56, alpha << 24 | 0xEAEAEA, true);
+                20, mapY + 28, alpha << 24 | 0xEAEAEA, true);
     }
 
     private static void scaledText(GuiGraphics gui, Font font, String text, int x, int y, float scale,
