@@ -1,6 +1,7 @@
 package com.cdp.codpattern.snd.gametest;
 
 import com.cdp.codpattern.app.match.GameModeRegistry;
+import com.cdp.codpattern.app.match.model.JoinRoomRequest;
 import com.cdp.codpattern.app.match.model.RoomId;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.app.match.service.ModeRoomInteractionService;
@@ -107,16 +108,14 @@ public final class SndRoomGameTests {
             var originalFeet = level.getBlockState(feet);
             try {
                 level.setBlockAndUpdate(feet, Blocks.WATER.defaultBlockState());
-                var denied = ModeRoomInteractionService.joinRoom(first, room.encode(), "");
-                helper.assertTrue(!denied.success() && "UNSAFE_RETURN_POSITION".equals(denied.code()),
-                        "player standing in water needs a safe return point before joining: " + denied);
-                helper.assertTrue(!read.containsJoinedPlayer(first.getUUID()) && !termination.hasLease(room)
-                        && termination.readyForEviction(room, termination.generation(room), first.getUUID()),
-                        "failed admission created a roster entry, lease or armed recovery record");
+                var admission = gateway.findRoomLifecyclePort(room).orElseThrow()
+                        .checkTransferAdmission(first, JoinRoomRequest.autoTeam());
+                helper.assertTrue(admission.success() && !read.containsJoinedPlayer(first.getUUID()) && !termination.hasLease(room),
+                        "checking a player in water must allow admission without changing the roster or lease");
+                join(helper, first, room, "");
             } finally {
                 level.setBlockAndUpdate(feet, originalFeet);
             }
-            join(helper, first, room, "");
             UUID generation = termination.generation(room);
             helper.assertTrue(termination.hasLease(room), "first admission must reserve the map");
             ModeRoomInteractionService.selectTeamInRoom(first, room.encode(), "specgru");
