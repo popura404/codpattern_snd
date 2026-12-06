@@ -127,7 +127,7 @@ public final class SndDeployService {
         if (second) draft.second = pos; else draft.first = pos;
         draft.yaw = player.getYRot();
         draft.session = UUID.randomUUID();
-        draft.feedback = message("marked", Component.translatable(draft.field.label()), second ? 2 : 1, coord(pos, draft.field));
+        draft.feedback = message("marked", Component.translatable(draft.field.label()), second ? 2 : 1, coord(pos));
         player.displayClientMessage(draft.feedback, true);
     }
 
@@ -317,7 +317,7 @@ public final class SndDeployService {
         var problem = editProblem(draft, map);
         Component stored = map == null ? message("draft") : stored(draft.field, map.deployment());
         return new SndDeployView(draft.session, draft.selected, draft.name, draft.dimension, draft.field,
-                coord(draft.first, draft.field), coord(draft.second, draft.field), draft.pending(), problem == null,
+                coord(draft.first), coord(draft.second), draft.pending(), problem == null,
                 map == null ? 0 : storedFields(map.deployment()), stored,
                 problem != null ? problem : draft.feedback);
     }
@@ -342,7 +342,7 @@ public final class SndDeployService {
             }
             case SITE_A, SITE_B -> {
                 var area = field == Field.SITE_A ? data.siteA() : data.siteB();
-                yield message("stored_site", area.map(a -> coord(a.pos1(), field) + " / " + coord(a.pos2(), field)).orElse("—"));
+                yield message("stored_site", area.map(a -> coord(a.pos1()) + " / " + coord(a.pos2())).orElse("—"));
             }
             case PICKUP, END -> {
                 var point = field == Field.PICKUP ? data.pickup() : data.endPoint();
@@ -353,8 +353,5 @@ public final class SndDeployService {
     }
 
     private static String coord(BlockPos pos) { return pos == null ? "—" : pos.toShortString(); }
-    private static String coord(BlockPos pos, Field field) {
-        return pos == null ? "—" : field.site() ? pos.getX() + ", " + pos.getZ() : coord(pos);
-    }
     private static Component message(String key, Object... args) { return Component.translatable("tool.codpattern_snd." + key, args); }
 }

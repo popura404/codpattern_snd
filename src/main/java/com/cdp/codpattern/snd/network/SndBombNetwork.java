@@ -17,7 +17,7 @@ import java.util.function.Supplier;
 
 /** Only input intent crosses this channel. The room chooses and times the actual objective. */
 public final class SndBombNetwork {
-    private static final String PROTOCOL = "3";
+    private static final String PROTOCOL = "4";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(SndAddon.MOD_ID, "bomb_input"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

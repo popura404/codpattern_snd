@@ -197,6 +197,11 @@ public final class SndDeployScreen extends Screen {
                 if (view.hasStored(field)) graphics.fill(x + 2, y + 2, x + 5, y + 5, 0xFFBCD59F);
                 if (field == view.field()) graphics.fill(x + 1, y + 15, x + half - 1, y + 17, SndTheme.ACCENT);
             }
+            if (view.field().site() && font.width(view.stored()) > inner
+                    && mouseX >= left + PAD && mouseX < left + PAD + inner
+                    && mouseY >= top + 123 && mouseY < top + 123 + font.lineHeight) {
+                graphics.renderTooltip(font, font.split(view.stored(), width - 24), mouseX, mouseY);
+            }
         }
     }
 

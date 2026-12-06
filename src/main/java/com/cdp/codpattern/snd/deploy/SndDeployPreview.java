@@ -68,7 +68,7 @@ public enum SndDeployPreview implements ModeHeldToolPreviewContributor {
         }
         if (!Objects.equals(picks, previous == null ? null : previous.picks()) || (picks != null && savedChanged)) {
             if (previous != null && previous.picks() != null) remove(player, prefix + "draft:");
-            if (picks != null) sendPicks(player, prefix + "draft:", picks, map);
+            if (picks != null) sendPicks(player, prefix + "draft:", picks);
         }
     }
 
@@ -90,8 +90,8 @@ public enum SndDeployPreview implements ModeHeldToolPreviewContributor {
             spawns(player, prefix + "attack", Field.ATTACK, SndTheme.ACCENT, data.attackSpawns());
             spawns(player, prefix + "defend", Field.DEFEND, 0xFF63A8E6, data.defendSpawns());
             data.pickup().ifPresent(p -> point(player, prefix + "pickup", label(Field.PICKUP, 0), 0xFFFFDD55, p.getPosition(), Float.NaN));
-            data.siteA().ifPresent(a -> area(player, prefix + "site_a", label(Field.SITE_A, 0), 0xFFE69E36, siteColumn(a, map.getMapArea())));
-            data.siteB().ifPresent(b -> area(player, prefix + "site_b", label(Field.SITE_B, 0), 0xFFC490F2, siteColumn(b, map.getMapArea())));
+            data.siteA().ifPresent(a -> area(player, prefix + "site_a", label(Field.SITE_A, 0), 0xFFE69E36, a));
+            data.siteB().ifPresent(b -> area(player, prefix + "site_b", label(Field.SITE_B, 0), 0xFFC490F2, b));
         }
         data.endPoint().filter(p -> p.getDimension().equals(player.level().dimension())).ifPresent(p ->
                 point(player, prefix + "end", label(Field.END, 0), 0xFF6ECE94, p.getPosition(), p.getYaw()));
@@ -104,23 +104,17 @@ public enum SndDeployPreview implements ModeHeldToolPreviewContributor {
         }
     }
 
-    private static void sendPicks(ServerPlayer player, String prefix, Picks picks, SndMap map) {
+    private static void sendPicks(ServerPlayer player, String prefix, Picks picks) {
         int color = 0xFFFFFFFF;
         if (picks.first() != null) point(player, prefix + "first", label(picks.field(), 1), color, picks.first(),
                 picks.field().paired() ? Float.NaN : picks.yaw());
         if (picks.second() != null) point(player, prefix + "second", label(picks.field(), 2), color, picks.second(), Float.NaN);
         if (picks.field().paired() && picks.first() != null && picks.second() != null) {
             var box = new AreaData(picks.first(), picks.second());
-            if (picks.field().site() && map != null) box = siteColumn(box, map.getMapArea());
             area(player, prefix + "area", label(picks.field(), 0), color, box);
         }
     }
 
-    // A/B admit all heights inside the arena, including sites marked on the same floor.
-    private static AreaData siteColumn(AreaData site, AreaData bounds) {
-        return new AreaData(new BlockPos(site.pos1().getX(), bounds.pos1().getY(), site.pos1().getZ()),
-                new BlockPos(site.pos2().getX(), bounds.pos2().getY(), site.pos2().getZ()));
-    }
     private static Component label(Field field, int index) {
         var name = Component.translatable(field.label());
         return index == 0 ? name : name.append(" #" + index);

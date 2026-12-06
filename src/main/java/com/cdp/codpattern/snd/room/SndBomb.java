@@ -28,7 +28,7 @@ import java.util.UUID;
 
 /** A room-owned objective. Inventory contents never confer bomb ownership or create an objective. */
 public final class SndBomb {
-    public enum Input { PRESS, HOLD, RELEASE, CANCEL }
+    public enum Input { PRESS, HOLD, RELEASE, CANCEL, DROP }
     public enum Outcome { NONE, PLANTED, DEFUSED, EXPLODED }
     private enum State { INACTIVE, GROUND, CARRIED, PLANTED, DEFUSED, EXPLODED }
     private enum Action { PLANT, DEFUSE }
@@ -187,6 +187,11 @@ public final class SndBomb {
                 if (operation != null && operation.player.equals(player.getUUID())) setOperation(null);
                 return;
             }
+            if (input == Input.DROP) {
+                if (state == State.CARRIED && player.getUUID().equals(carrier) && map.isAttacker(player))
+                    drop(player);
+                return;
+            }
             if (operation != null) {
                 // Repeated PRESS packets cannot reset accumulated progress or steal another player's use.
                 if (operation.player.equals(player.getUUID())) {
@@ -303,18 +308,18 @@ public final class SndBomb {
     /** Invoke before restoring/teleporting a player on death, leave, logout or unexpected respawn. */
     public void removePlayer(ServerPlayer player) {
         if (player == null) return;
-        lastPrompts.remove(player.getUUID());
-        if (operation != null && operation.player.equals(player.getUUID())) setOperation(null);
         if (state == State.CARRIED && player.getUUID().equals(carrier)) drop(player);
+        else if (operation != null && operation.player.equals(player.getUUID())) setOperation(null);
+        lastPrompts.remove(player.getUUID());
     }
 
     private void drop(ServerPlayer player) {
-        setOperation(null);
+        UUID previousCarrier = carrier;
         Vec3 landing = null;
         if (player == null) {
             if (lastSafeCarrierPosition != null && safePosition(BlockPos.containing(lastSafeCarrierPosition))) landing = lastSafeCarrierPosition;
         } else if (player.serverLevel() == map.getServerLevel() && inside(player.position())) {
-            // An airborne death can land on the safe floor directly below the player.
+            // A drop in midair can land on the safe floor directly below the carrier.
             for (int down = 0; down <= 6 && landing == null; down++) {
                 BlockPos candidate = player.blockPosition().below(down);
                 if (safePosition(candidate)) landing = grounded(candidate);
@@ -327,7 +332,10 @@ public final class SndBomb {
         state = State.GROUND;
         carrier = null;
         lastSafeCarrierPosition = null;
+        // Only the carrier can have a plant in progress. Publish the drop and its cancellation together.
+        operation = null;
         syncVisualEntity();
+        syncOperator(previousCarrier);
         announce(true, "message.codpattern_snd.bomb_dropped");
     }
 
@@ -443,7 +451,7 @@ public final class SndBomb {
     }
 
     private boolean siteContains(String site, Vec3 pos) {
-        return siteArea(site).filter(area -> SndDeployment.containsHorizontal(area, pos)).isPresent();
+        return siteArea(site).filter(area -> SndDeployment.containsPlantPosition(area, pos)).isPresent();
     }
 
     private Optional<AreaData> siteArea(String site) {

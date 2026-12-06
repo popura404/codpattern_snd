@@ -7,13 +7,16 @@ import com.cdp.codpattern.client.ClientModeRuntimeState;
 import com.cdp.codpattern.snd.SndAddon;
 import com.cdp.codpattern.snd.network.SndBombNetwork;
 import com.cdp.codpattern.snd.room.SndBomb;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -92,6 +95,40 @@ public final class SndBombClientInput {
     private static void clearPendingMovement() {
         pendingMovementSession = null;
         pendingPressSequence = 0;
+    }
+
+    private static Session dropSession(InputConstants.Key key) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || !mc.isWindowActive() || connection == null || connection != mc.getConnection()
+                || !SndBombKeys.DROP.isActiveAndMatches(key)) return null;
+        var state = snapshot().orElse(null);
+        return playable(state) && "true".equals(value(state, "bombCarrying", "false")) ? session(state) : null;
+    }
+
+    public static boolean usesDropKey(InputConstants.Key key) {
+        return dropSession(key) != null;
+    }
+
+    @SubscribeEvent
+    public static void onKey(InputEvent.Key event) {
+        if (event.getAction() == GLFW.GLFW_PRESS) pressDrop(InputConstants.getKey(event.getKey(), event.getScanCode()));
+    }
+
+    @SubscribeEvent
+    public static void onMouseButton(InputEvent.MouseButton.Post event) {
+        if (event.getAction() == GLFW.GLFW_PRESS) pressDrop(InputConstants.Type.MOUSE.getOrCreate(event.getButton()));
+    }
+
+    private static void pressDrop(InputConstants.Key key) {
+        Session current = dropSession(key);
+        if (current == null) return;
+        send(current, SndBomb.Input.DROP);
+        if (SndBombKeys.INTERACT.isDown() || SndBombKeys.INTERACT.isActiveAndMatches(key)) {
+            // A held or shared interact key must be released before it can pick the bomb back up.
+            inputSession = current;
+            keyHeld = true;
+            heartbeat = 0;
+        }
     }
 
     @SubscribeEvent

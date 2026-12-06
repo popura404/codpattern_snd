@@ -130,6 +130,62 @@ public final class SndBombGameTests {
         s.run();
     }
 
+    @GameTest(template = "empty", batch = "snd_bomb_site_height", timeoutTicks = 500)
+    public static void plantingChecksSiteHeightOnPromptPressAndDuringProgress(GameTestHelper helper) throws Exception {
+        var f = new Fixture(helper, 30, 5, 5, 15);
+        var s = new Script(f);
+        var level = helper.getLevel();
+        var wrongColumn = f.a.east();
+        var upperAnchorFloor = f.a.south();
+        s.once(() -> {
+            var layout = f.map.deployment();
+            var flatA = new AreaData(f.a.offset(1, 0, 1), f.a.offset(-1, 0, -1));
+            f.map.replaceDeployment(new SndDeployment(layout.attackSpawns(), layout.defendSpawns(), layout.pickup(),
+                    Optional.of(flatA), layout.siteB(), layout.endPoint()));
+            level.setBlockAndUpdate(upperAnchorFloor, Blocks.STONE.defaultBlockState());
+            // Two walkable surfaces share the same X/Z inside A, one below and one above its selection.
+            level.setBlockAndUpdate(wrongColumn.below(2), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(wrongColumn.below(), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(wrongColumn.above(), Blocks.STONE_SLAB.defaultBlockState());
+            f.start();
+        });
+        s.await(f::playing);
+        s.once(() -> { f.move(f.red, f.pickup); f.pickup(f.red); });
+        record Floor(String name, Vec3 boundary, Vec3 outside) { }
+        for (var floor : List.of(
+                new Floor("lower", Vec3.atBottomCenterOf(f.a), Vec3.atBottomCenterOf(wrongColumn.below())),
+                new Floor("upper", Vec3.atBottomCenterOf(upperAnchorFloor.above()), Vec3.atBottomCenterOf(wrongColumn.above()).add(0, .5, 0)))) {
+            s.once(() -> {
+                f.move(f.red, floor.outside());
+                var body = f.red.getBoundingBox();
+                f.check(level.noCollision(f.red, body) && level.getBlockCollisions(f.red, body.move(0, -.02, 0)).iterator().hasNext(),
+                        "Wrong-floor fixture must have standing room and foot support on the " + floor.name() + " floor");
+                f.check(f.text(f.red, "bombPrompt").equals("none"), "Plant prompt on wrong " + floor.name() + " floor");
+                f.begin(f.red);
+                f.check(f.text(f.red, "action").equals("NONE"), "Plant press accepted on wrong " + floor.name() + " floor");
+                f.release(f.red);
+                f.move(f.red, floor.boundary());
+                f.check(f.text(f.red, "bombPrompt").equals("plant"), "No prompt at inclusive " + floor.name() + " boundary");
+                f.begin(f.red);
+                f.check(f.text(f.red, "action").equals("PLANT"), "Plant rejected at inclusive " + floor.name() + " boundary");
+            });
+            s.delay(2);
+            s.once(() -> {
+                f.check(f.number(f.red, "actionProgress") > 0, "Plant did not advance before changing floors");
+                f.check(floor.boundary().distanceTo(floor.outside()) < SndBomb.INTERACTION_RANGE,
+                        "Wrong floor must remain within the allowed distance of the supported plant anchor");
+                f.move(f.red, floor.outside());
+            });
+            s.delay(1);
+            s.once(() -> {
+                f.check(f.text(f.red, "action").equals("NONE") && f.flag(f.red, "bombCarrying"),
+                        "Changing to the wrong " + floor.name() + " floor kept the plant in progress");
+                f.release(f.red);
+            });
+        }
+        s.run();
+    }
+
     @GameTest(template = "empty", batch = "snd_bomb_spectator", timeoutTicks = 1230)
     public static void eliminatedAttackersWatchThePlantedBombUntilResolution(GameTestHelper helper) throws Exception {
         var f = new Fixture(helper, 40, 1, 1, 15);
@@ -506,10 +562,22 @@ public final class SndBombGameTests {
             f.pickup(f.red);
             f.move(f.red, f.a);
             f.begin(f.red);
+            f.send(f.red2, SndBomb.Input.DROP);
+            f.check(f.text(f.red, "action").equals("PLANT"), "A teammate interrupted the carrier's plant with a drop request");
+            f.send(f.red, SndBomb.Input.DROP);
+            f.check(f.text(f.red, "action").equals("NONE") && !f.flag(f.red, "bombCarrying"),
+                    "Dropping the bomb must cancel planting and release ownership");
+            f.bombAt(f.a);
+            f.release(f.red);
+            f.move(f.red, f.pickup);
+            f.move(f.red2, f.a);
+            f.pickup(f.red2);
+            f.check(f.flag(f.red2, "bombCarrying"), "Teammate could not pick up the manually dropped bomb");
+            f.begin(f.red2);
         });
         s.await(() -> f.text(f.red, "bombState").equals("PLANTED"));
         s.once(() -> {
-            f.release(f.red);
+            f.release(f.red2);
             f.assertObjectiveEntity();
             f.check(f.text(f.blue, "bombSite").equals("A") && f.snapshot(f.blue).playerValues().containsKey("bombX"),
                     "Installed A bomb must be revealed to both teams");

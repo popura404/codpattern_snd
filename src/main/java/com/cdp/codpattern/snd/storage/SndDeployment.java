@@ -68,6 +68,11 @@ public record SndDeployment(List<SpawnPointData> attackSpawns, List<SpawnPointDa
         if (pickup.isEmpty()) found.add(PREFIX + "missing_pickup");
         if (siteA.isEmpty()) found.add(PREFIX + "missing_a");
         if (siteB.isEmpty()) found.add(PREFIX + "missing_b");
+        // Older layouts can load even if their selected floor is entirely outside the playable map.
+        AABB arena = map.getMapArea().getBlockInclusiveAABB();
+        if (Stream.concat(siteA.stream(), siteB.stream()).map(AreaData::getBlockInclusiveAABB)
+                .anyMatch(site -> site.maxY < arena.minY || site.minY >= arena.maxY))
+            found.add(PREFIX + "site_height");
         if (!found.contains(PREFIX + "invalid_spawn") && !found.contains(PREFIX + "invalid_pickup"))
             checkGround(map.getServerLevel(), attackSpawns, defendSpawns, pickup, found);
         return List.copyOf(found);
@@ -110,11 +115,19 @@ public record SndDeployment(List<SpawnPointData> attackSpawns, List<SpawnPointDa
         return found;
     }
 
-    /** Bomb sites cover the full X/Z block footprints; stored corner heights do not restrict play. */
     public static boolean containsHorizontal(AreaData area, Vec3 position) {
-        AABB bounds = area.getBlockInclusiveAABB();
+        return containsHorizontal(area.getBlockInclusiveAABB(), position);
+    }
+
+    private static boolean containsHorizontal(AABB bounds, Vec3 position) {
         return position.x >= bounds.minX && position.x < bounds.maxX
                 && position.z >= bounds.minZ && position.z < bounds.maxZ;
+    }
+
+    /** The top face is plantable so two marks on the same floor include a player standing on it. */
+    public static boolean containsPlantPosition(AreaData site, Vec3 feet) {
+        AABB bounds = site.getBlockInclusiveAABB();
+        return containsHorizontal(bounds, feet) && feet.y >= bounds.minY && feet.y <= bounds.maxY;
     }
 
     private static boolean overlapsHorizontal(AreaData first, AreaData second) {

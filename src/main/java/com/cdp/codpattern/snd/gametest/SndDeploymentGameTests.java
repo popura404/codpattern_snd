@@ -100,7 +100,7 @@ public final class SndDeploymentGameTests {
             assertFeedback(helper, saved, "tool.codpattern_snd.saved");
             var flatSite = map.deployment().siteA().orElseThrow();
             helper.assertTrue(flatSite.pos1().getY() == flatSite.pos2().getY()
-                            && SndDeployment.containsHorizontal(flatSite, admin.position()),
+                            && SndDeployment.containsPlantPosition(flatSite, admin.position()),
                     "two floor marks must include the player standing above them");
             var attackField = SndDeployService.perform(admin, saved.session(), SndDeployService.Action.FIELD, "ATTACK");
             helper.assertTrue(attackField.field() == SndDeployService.Field.ATTACK, "restore the edited spawn field");
@@ -184,7 +184,7 @@ public final class SndDeploymentGameTests {
                     && map.matchEndTeleportPoint().equals(Optional.of(attack))
                     && map.deployment().problems(map).size() == 5, "v1 must load with its end point and five missing layers");
             var siteA = new AreaData(bounds.pos1().offset(0, -1, 5), bounds.pos1().offset(1, -1, 6));
-            var siteB = new AreaData(bounds.pos1().offset(3, 6, 5), bounds.pos1().offset(4, 6, 6));
+            var siteB = new AreaData(bounds.pos1().offset(3, 2, 5), bounds.pos1().offset(4, 0, 6));
             var complete = new SndDeployment(List.of(attack), List.of(defend), Optional.of(attack),
                     Optional.of(siteA), Optional.of(siteB), map.matchEndTeleportPoint());
             var upperSiteA = new AreaData(siteA.pos1().above(8), siteA.pos2().above(8));
@@ -204,13 +204,21 @@ public final class SndDeploymentGameTests {
             var saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             helper.assertTrue(saved.get("schemaVersion").getAsInt() == 2 && map.deployment().equals(complete)
                     && complete.problems(map).isEmpty() && !map.deploymentVersion().equals(token),
-                    "site mark heights outside map bounds must not invalidate an otherwise playable layout");
-            Vec3 siteFloor = Vec3.atBottomCenterOf(siteA.pos1().above());
-            helper.assertTrue(SndDeployment.containsHorizontal(siteA, siteFloor)
-                            && SndDeployment.containsHorizontal(siteA, siteFloor.add(0, 20, 0))
-                            && SndDeployment.containsHorizontal(siteA, siteFloor.add(0, -20, 0))
-                            && !SndDeployment.containsHorizontal(siteA, siteFloor.add(-1, 0, 0)),
-                    "site membership must use horizontal coordinates and ignore corner heights");
+                    "a floor marked directly below the map must remain playable on its top face");
+            Vec3 bottom = Vec3.atBottomCenterOf(siteB.pos2());
+            Vec3 top = Vec3.atBottomCenterOf(siteB.pos1().above());
+            helper.assertTrue(SndDeployment.containsPlantPosition(siteB, bottom)
+                            && SndDeployment.containsPlantPosition(siteB, top)
+                            && SndDeployment.containsPlantPosition(siteB, bottom.add(0, 0.5, 0))
+                            && !SndDeployment.containsPlantPosition(siteB, bottom.add(0, -0.001, 0))
+                            && !SndDeployment.containsPlantPosition(siteB, top.add(0, 0.001, 0))
+                            && !SndDeployment.containsPlantPosition(siteB, bottom.add(0.5, 0, 0)),
+                    "plant height must include both faces of reversed corners and preserve the X/Z footprint");
+            var highSite = new AreaData(siteB.pos1().above(4), siteB.pos2().above(4));
+            var unreachable = new SndDeployment(complete.attackSpawns(), complete.defendSpawns(), complete.pickup(),
+                    complete.siteA(), Optional.of(highSite), complete.endPoint());
+            helper.assertTrue(unreachable.problems(map).contains("deployment.codpattern_snd.site_height"),
+                    "validation must flag a saved site whose entire height is above the playable map");
             var otherDimension = server.getLevel(Level.NETHER);
             helper.assertTrue(otherDimension != null, "cross-dimension edit fixture requires the Nether");
             var remoteAdmin = new ServerPlayer(server, otherDimension, new GameProfile(UUID.randomUUID(), "snd-remote")) {
