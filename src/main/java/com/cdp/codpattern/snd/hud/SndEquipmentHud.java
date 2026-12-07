@@ -9,7 +9,9 @@ import com.cdp.codpattern.compat.tacz.client.TaczClientApi;
 import com.cdp.codpattern.config.weaponfilter.WeaponFilterClientCache;
 import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.SndTheme;
 import com.cdp.codpattern.snd.client.SndBombClientInput;
+import com.cdp.codpattern.snd.client.SndBombKeys;
 import com.cdp.codpattern.snd.client.SndSpectatorClient;
 import com.cdp.codpattern.snd.room.SndObservedEquipment;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -20,6 +22,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -40,6 +43,7 @@ public final class SndEquipmentHud {
     private static final float THROW_ICON = 20, COUNT_SCALE = .9f;
     // The top of the stock TaCZ panel, in GUI units from the bottom.
     private static final int STOCK_GUN_TOP = 44;
+    private static final int STOCK_GUN_LEFT_OFFSET = 117;
     private static final int TEXT = 0xF2FFFFFF, LOW_AMMO = 0xF2FF7373;
     private static UUID iconOwner;
     private static String iconGeneration = "";
@@ -85,6 +89,10 @@ public final class SndEquipmentHud {
                 throwableBottom = height - STOCK_GUN_TOP;
                 if (subject != mc.player) renderObservedFallback(gui, mc.font, hand, current, reserve, width, height);
             }
+            if (subject == mc.player && "PLAYING".equals(snapshot.phaseKey())
+                    && "true".equals(SndBombClientInput.value(snapshot, "bombCarrying", "false"))) {
+                renderCarriedBomb(gui, mc.font, card, width, height);
+            }
             gui.pose().translate(width - WeaponCardLayout.MARGIN, throwableBottom, 0);
             float slotScale = card.readable() ? card.scale() : GuiTextHelper.referenceScale() * .6f;
             gui.pose().scale(slotScale, slotScale, 1);
@@ -94,6 +102,45 @@ public final class SndEquipmentHud {
             gui.pose().popPose();
             RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
             if (blended) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
+        }
+    }
+
+    private static void renderCarriedBomb(GuiGraphics gui, Font font, Placement card, int width, int height) {
+        float scale = GuiTextHelper.referenceScale();
+        int gap = GuiTextHelper.referenceScaled(6), padding = GuiTextHelper.referenceScaled(4);
+        float cardLeft = card.readable() ? card.left() : width - STOCK_GUN_LEFT_OFFSET;
+        float cardCenterY = card.readable() ? card.top() + WeaponCardLayout.HEIGHT * card.scale() / 2
+                : height - STOCK_GUN_TOP + 8;
+        int right = Math.round(cardLeft) - gap;
+        int available = (int) ((right - WeaponCardLayout.MARGIN - 2 * padding) / scale);
+        if (available < font.width("...")) return;
+
+        var label = GuiTextHelper.ellipsizeFormatted(font, Component.translatable("hud.codpattern_snd.bomb_carrying"), available);
+        Component hint = SndBombKeys.DROP.isUnbound()
+                ? Component.translatable("hud.codpattern_snd.drop_unbound")
+                : Component.translatable("hud.codpattern_snd.prompt.drop", SndBombKeys.DROP.getTranslatedKeyMessage());
+        var hintLines = font.split(hint, available);
+        int textWidth = font.width(label);
+        for (var line : hintLines) textWidth = Math.max(textWidth, font.width(line));
+        float lineHeight = (font.lineHeight + 1) * scale;
+        int boxHeight = (int) Math.ceil(2 * padding + (1 + hintLines.size()) * lineHeight);
+        int left = right - (int) Math.ceil(textWidth * scale) - 2 * padding;
+        // The shared bottom-left status bar is 148 GUI units wide, with an 8-unit margin.
+        int bottomLimit = left < 160 ? height - 24 - font.lineHeight : height - (int) WeaponCardLayout.MARGIN;
+        int top = Math.max(0, Math.min(Math.round(cardCenterY - boxHeight / 2f), bottomLimit - boxHeight));
+        gui.pose().pushPose();
+        try {
+            // The pickup message fades behind this prompt even when vanilla chat reaches the weapon card.
+            gui.pose().translate(0, 0, 110);
+            gui.fill(left, top, right, top + boxHeight, 0xCC15181C);
+            float x = left + padding, y = top + padding;
+            GuiTextHelper.drawScaledString(gui, font, label, x, y, scale, SndTheme.LIGHT, false);
+            for (var line : hintLines) {
+                y += lineHeight;
+                GuiTextHelper.drawScaledString(gui, font, line, x, y, scale, TEXT, false);
+            }
+        } finally {
+            gui.pose().popPose();
         }
     }
 
@@ -173,7 +220,7 @@ public final class SndEquipmentHud {
                                                int width, int height) {
         int y = height - STOCK_GUN_TOP;
         ResourceLocation image = TaczClientApi.getGunHudTexture(hand);
-        if (image != null) texture(gui, image, width - 117, y, 39, 13);
+        if (image != null) texture(gui, image, width - STOCK_GUN_LEFT_OFFSET, y, 39, 13);
         else item(gui, hand, width - 91, y, 13);
         String ammo = current + " / " + reserve;
         gui.drawString(font, ammo, width - (int) WeaponCardLayout.MARGIN - font.width(ammo), y + 3, TEXT, true);
