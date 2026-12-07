@@ -5,11 +5,13 @@ import com.cdp.codpattern.client.ClientMatchState;
 import com.cdp.codpattern.client.TdmCombatMarkerTracker;
 import com.cdp.codpattern.client.render.CombatMarkerWorldRenderer;
 import com.cdp.codpattern.snd.SndAddon;
+import com.cdp.codpattern.snd.mixin.SndMarkerSmokeAccess;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -31,12 +33,22 @@ import java.util.UUID;
 /** Use TDM's roster and world marker drawing with the S&D round phase and the viewer's actual camera. */
 @Mod.EventBusSubscriber(modid = SndAddon.MOD_ID, value = Dist.CLIENT)
 public final class SndPlayerMarkers {
-    private static final int FOCUS_TICKS = 20, GRACE_TICKS = 3;
+    private static final int FOCUS_TICKS = 8, SMOKE_FOCUS_TICKS = 80, GRACE_TICKS = 3;
     private static final double MAX_DISTANCE = 96, FOCUS_COS = Math.cos(Math.toRadians(30));
+    private static final double ENEMY_HEAD_CLEARANCE = 0.04;
     private static final Map<UUID, Focus> focused = new HashMap<>();
     private static View previous;
 
-    private record Focus(int ticks, int grace) {}
+    private record Focus(int ticks, int grace, boolean smoke) {
+        static Focus observe(Focus last, boolean focused, boolean aimed, boolean smoke) {
+            if (last != null && last.smoke != smoke) last = null;
+            int required = smoke ? SMOKE_FOCUS_TICKS : FOCUS_TICKS;
+            int ticks = focused ? Math.min(required, (last == null ? 0 : last.ticks) + 1) : 0;
+            boolean visible = (aimed && !smoke) || ticks >= required;
+            int grace = visible ? GRACE_TICKS : Math.max(0, (last == null ? 0 : last.grace) - 1);
+            return new Focus(ticks, grace, smoke);
+        }
+    }
     private record View(String room, String match, int round, Player subject) {}
 
     private SndPlayerMarkers() {}
@@ -90,6 +102,7 @@ public final class SndPlayerMarkers {
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
+        if (mc.isPaused()) return;
         var state = SndBombClientInput.snapshot().filter(s -> "PLAYING".equals(s.phaseKey())).orElse(null);
         var roster = TdmCombatMarkerTracker.INSTANCE.snapshot();
         Player subject = viewer(state, roster);
@@ -99,6 +112,12 @@ public final class SndPlayerMarkers {
         previous = current;
         if (current == null) return;
         focused.keySet().retainAll(roster.enemyPlayers());
+        if (roster.enemyPlayers().isEmpty()) return;
+        Vec3 eye = subject.getEyePosition();
+        Vec3 look = subject.getViewVector(1.0f);
+        EntityHitResult hit = pickEnemySightline(mc, subject, eye);
+        SndMarkerSmokeAccess smoke = null;
+        Camera camera = mc.gameRenderer.getMainCamera();
         for (UUID id : roster.enemyPlayers()) {
             Player enemy = mc.level.getPlayerByUUID(id);
             if (!roster.isLiving(id) || !target(enemy, subject) || subject.distanceToSqr(enemy) > MAX_DISTANCE * MAX_DISTANCE
@@ -106,15 +125,31 @@ public final class SndPlayerMarkers {
                 focused.remove(id);
                 continue;
             }
-            boolean aimed = mc.hitResult instanceof EntityHitResult hit && hit.getEntity() == enemy;
-            Vec3 direction = enemy.getEyePosition().subtract(subject.getEyePosition()).normalize();
-            boolean inCone = subject.getLookAngle().dot(direction) >= FOCUS_COS;
-            var last = focused.get(id);
-            int ticks = aimed || inCone ? Math.min(FOCUS_TICKS, (last == null ? 0 : last.ticks()) + 1) : 0;
-            int grace = aimed || ticks >= FOCUS_TICKS ? GRACE_TICKS : Math.max(0, last == null ? 0 : last.grace() - 1);
-            if (ticks == 0 && grace == 0) focused.remove(id);
-            else focused.put(id, new Focus(ticks, grace));
+            boolean aimed = hit != null && hit.getEntity() == enemy;
+            Vec3 toEnemy = enemy.getEyePosition().subtract(eye);
+            boolean inFocus = aimed || toEnemy.lengthSqr() < 1.0e-6 || look.dot(toEnemy.normalize()) >= FOCUS_COS;
+            Focus last = focused.get(id);
+            if (!inFocus && (last == null || last.grace() == 0)) {
+                focused.remove(id);
+                continue;
+            }
+            if (smoke == null) smoke = (SndMarkerSmokeAccess) (Object) SndMarkerSmokeAccess.snd$snapshot(mc.particleEngine);
+            Vec3 targetPoint = aimed ? hit.getLocation() : enemy.getEyePosition();
+            boolean obscured = smoke.snd$obscures(eye, targetPoint)
+                    || (camera.isDetached() && camera.getEntity() == subject && smoke.snd$obscures(camera.getPosition(), targetPoint));
+            focused.put(id, Focus.observe(last, inFocus, aimed, obscured));
         }
+    }
+
+    private static EntityHitResult pickEnemySightline(Minecraft mc, Player subject, Vec3 eye) {
+        if (subject == mc.player && mc.hitResult instanceof EntityHitResult hit) {
+            return eye.distanceToSqr(hit.getLocation()) <= MAX_DISTANCE * MAX_DISTANCE ? hit : null;
+        }
+        // In FOLLOW this ray belongs to the living teammate, including beyond vanilla interaction reach.
+        Vec3 end = subject.pick(MAX_DISTANCE, 1.0f, false).getLocation();
+        return ProjectileUtil.getEntityHitResult(subject, eye, end,
+                subject.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1.0),
+                entity -> !entity.isSpectator() && entity.isPickable(), eye.distanceToSqr(end));
     }
 
     @SubscribeEvent
@@ -143,7 +178,9 @@ public final class SndPlayerMarkers {
                 if ((playing && !roster.isLiving(id)) || !target(player, subject)
                         || !event.getFrustum().isVisible(player.getBoundingBox().inflate(.25))) continue;
                 boolean friendly = roster.isTeammate(id);
-                Vec3 head = CombatMarkerWorldRenderer.interpolateHeadPos(player, event.getPartialTick());
+                float partialTick = event.getPartialTick();
+                Vec3 head = friendly ? CombatMarkerWorldRenderer.interpolateHeadPos(player, partialTick)
+                        : player.getPosition(partialTick).add(0, player.getBbHeight() + ENEMY_HEAD_CLEARANCE, 0);
                 if (!friendly && !showEnemy(state, subject, player, camera, head)) continue;
                 Vec3 relative = head.subtract(camera.getPosition());
                 double depth = relative.dot(forward);
@@ -151,8 +188,8 @@ public final class SndPlayerMarkers {
                 float scale = (float)(pixelScale * depth);
                 if (friendly) CombatMarkerWorldRenderer.renderTeammateMarker(event.getPoseStack(), buffer, mc.font, mc,
                         relative, scale, player.getScoreboardName());
-                else CombatMarkerWorldRenderer.renderEnemyMarker(event.getPoseStack(), buffer, mc.font, mc,
-                        relative, scale, player.getHealth(), Math.max(1F, player.getMaxHealth()), "");
+                else CombatMarkerWorldRenderer.renderEnemyPlayerMarker(event.getPoseStack(), buffer, mc.font, mc,
+                        relative, scale, player);
             }
             buffer.endBatch();
         } finally {

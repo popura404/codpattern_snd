@@ -1,14 +1,14 @@
 # CodPattern 搜索与摧毁附属
 
-**0.7.19b** 为 CodPattern 增加可独立安装的爆破模式。两队围绕 A、B 包区进行单命攻防，默认每 3 回合换边，先赢 6 回合的一方获胜。
+**0.7.20b** 为 CodPattern 增加可独立安装的爆破模式。两队围绕 A、B 包区进行单命攻防，默认每 3 回合换边，先赢 6 回合的一方获胜。
 
 [版本更新日志](CHANGELOG.md) · [开发计划与联机验收](PLAN.md) · [AEGIS C4 源素材与转换](model-source/README.md)
 
 ## 安装与升级
 
-- 运行环境为 Minecraft 1.20.1、Forge 47.4.0 和 Java 17，依赖 CodPattern **0.9.18b 或更高版本**及其要求的 TaCZ。
-- 在客户端和服务端的 `mods` 目录都装入 `codpattern-snd-0.7.19b.jar`。本版更新了炸弹交互协议，两端需一起升级。已有地图和自定义比赛设置会从当前世界读取。
-- 从旧版升级后，用部署工具对已有地图执行「校验部署」。本版开始使用已保存的包区角点高度。整个包区高度都在地图之外时，需要重新标记该包区才能开局。跨楼层的旧地图也可用三维预览检查选区是否覆盖预期的地板。
+- 运行环境为 Minecraft 1.20.1、Forge 47.4.0 和 Java 17。主模组需包含敌方玩家血条和烟雾判定，使用 **0.9.19b 的 `24cf533` 构建**或后续兼容版本，并安装其要求的 TaCZ。[主模组对应提交](https://github.com/popura404/codPattern/commit/24cf5330fcb6874433d125d8a547a64d8761acc5)
+- 在客户端和服务端的 `mods` 目录都装入 `codpattern-snd-0.7.20b.jar`。已有地图和自定义比赛设置会从当前世界读取。
+- 从 0.7.19b 之前的版本升级后，用部署工具对已有地图执行「校验部署」。包区使用已保存的角点高度。整个包区高度都在地图之外时，需要重新标记该包区才能开局。跨楼层的旧地图也可用三维预览检查选区是否覆盖预期的地板。
 
 ## 建图与部署
 
@@ -52,6 +52,7 @@
 - 安装前，只有攻方能看到包的位置和持包者，守方看到「尚未安装」。安装后双方看到已安装的包区和引信，守方听到一次提醒。拆除开始时双方在 C4 周围 25 格内可听到拆除音。引信滴声在 C4 周围 32 格内随距离衰减。
 - A、B 和 C4 使用目标标识提示当前任务。包区地面边框沿选区外沿绘制，位于较低角方块顶面，地形会遮住视线穿不过的位置。比分和结算以己方蓝色、敌方红色显示，换边后比分继续跟随原队伍。
 - 准备和行动阶段，存活队友显示浅蓝色名字与白色轮廓。队友阵亡为低音提示，敌人阵亡为高音提示，观战时也按自己的队伍判定。
+- 行动阶段，敌人头顶只显示 200 × 8 像素血条。96 格内且视线清晰时，准星直指敌人立即显示，或在视线中心 30° 半角内连续观察 8 tick 后显示。烟雾遮挡时重新计时，连续观察 80 tick 后显示，烟散后恢复普通规则。跟随队友观战时按该队友的视线判定。
 - 阵亡后先显示 2 秒死亡镜头和击杀者，再用 2 秒渐黑。切入队友第一人称视角后，鼠标左键看上一个队友，右键看下一个。攻方全灭且炸弹已安装时，攻方观战镜头切到 C4。下一回合或离开比赛时恢复个人视角。
 - 判胜 2 秒后公布结果。普通回合结算显示 6 秒，包括胜负原因、比赛比分、累计战绩和换边提示。决胜局结算共 12.5 秒，包含 0.5 秒渐入、6 秒胜负和原因、6 秒最终比分与战绩。比赛结束回到候场，同一地图可重新开局。
 
@@ -79,8 +80,8 @@
 .\gradlew.bat runGameTestServer
 ```
 
-Gradle 按 `gradle.properties` 的 `codpattern_version` 从 Modrinth Maven 获取编译依赖，本版为 `maven.modrinth:cod-pattern:0.9.18b`。`codpattern_min_version` 指定客户端和服务端的最低加载版本。产物为 `build/libs/codpattern-snd-0.7.19b.jar`。
+本版可用 `.\gradlew.bat build "-PcodpatternJar=主模组发行包的完整路径"` 指定包含 `24cf533` 更改的 JAR。省略该参数时，Gradle 优先使用相邻 `codPattern` 仓库中同版本的发行包，独立检出时可从 Modrinth Maven 解析依赖。产物为 `build/libs/codpattern-snd-0.7.20b.jar`。
 
-Forge GameTest 使用 `build/gametest/run` 下的独立世界。0.7.19b 使用本地 CodPattern 0.9.18b JAR 完成离线构建，20 项开发环境 GameTest 全部通过，覆盖部署与旧图加载、换房、回合、安拆、上下错层、主动丢包、队友接手和观战。该版的真实客户端按键和正式专服运行仍待实机验证。
+Forge GameTest 使用 `build/gametest/run` 下的独立世界。0.7.20b 已在 Forge 47.4.0 客户端验证血条的 8／80 tick 显示时机、跟随队友观战和敌方匿名。3 格和 20 格处的满血条均为 200 × 8，半血时填充宽 100 像素。
 
-如需另一份测试世界，可加上 `-I scripts/c4-check.init.gradle` 使用 `build/gametest-c4/run`。独立正式环境的发行包检查见 [run-production-smoke.py](scripts/run-production-smoke.py)，验证 0.7.19b 时传入 `--addon-version 0.7.19b`。C4 的客户端实机探针由 `scripts/c4-smoke.init.gradle` 单独加载。旧版本验收记录见 [更新日志](CHANGELOG.md)。
+如需另一份测试世界，可加上 `-I scripts/c4-check.init.gradle` 使用 `build/gametest-c4/run`。独立正式环境的发行包检查见 [run-production-smoke.py](scripts/run-production-smoke.py)，本版传入 `--addon-version 0.7.20b`，并用 `--codpattern-jar` 指定配套主包。C4 的客户端实机探针由 `scripts/c4-smoke.init.gradle` 单独加载。旧版本验收记录见 [更新日志](CHANGELOG.md)。

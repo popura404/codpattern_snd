@@ -45,6 +45,37 @@ mixin {
     config 'codpattern_snd.mixins.json'
 }
 
+def codpatternDependency = "maven.modrinth:cod-pattern:${codpattern_version}"
+def localCorePath = providers.gradleProperty('codpatternJar').orNull
+File localJar = localCorePath == null
+        ? file("../codPattern/build/distributions/codpattern-main-${codpattern_version}/codpattern-${codpattern_version}.jar")
+        : file(localCorePath)
+if (localCorePath != null || localJar.isFile()) {
+    if (!localJar.isFile()) {
+        throw new GradleException("Cannot find CodPattern JAR: ${localJar}")
+    }
+    new java.util.zip.ZipFile(localJar).withCloseable { zip ->
+        if (zip.getEntry('com/cdp/codpattern/client/MarkerSmoke.class') == null) {
+            throw new GradleException("CodPattern JAR lacks enemy-marker smoke support. Use 0.9.19b build 24cf533 or a compatible newer build: ${localJar}")
+        }
+    }
+    // ForgeGradle caches remapped mods by coordinate. Distinguish builds carrying the same mod version.
+    def sha256 = java.security.MessageDigest.getInstance('SHA-256').digest(localJar.bytes).encodeHex()
+    codpatternDependency = "local.codpattern:cod-pattern:${codpattern_version}-${sha256}"
+    repositories.exclusiveContent {
+        forRepository {
+            repositories.ivy {
+                name = 'LocalCodPattern'
+                url = localJar.parentFile.toURI()
+                patternLayout { artifact(localJar.name) }
+                metadataSources { artifact() }
+            }
+        }
+        forRepositories(fg.repository)
+        filter { includeModule 'local.codpattern', 'cod-pattern' }
+    }
+}
+
 repositories {
     exclusiveContent {
         forRepository {
@@ -61,7 +92,7 @@ repositories {
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
-    implementation fg.deobf("maven.modrinth:cod-pattern:${codpattern_version}")
+    implementation fg.deobf(codpatternDependency)
     implementation fg.deobf('curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543')
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
